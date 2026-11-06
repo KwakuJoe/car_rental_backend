@@ -207,7 +207,7 @@ export class BookingModificationSchema extends BaseModel {
 }
 
 export class BookingSchema extends BaseModel {
-  static $columns = ['actualPickupAt', 'actualReturnAt', 'balanceAmount', 'branchId', 'cancelReason', 'cancellationFeeAmount', 'cancelledAt', 'cancelledBy', 'carId', 'categoryId', 'collectionAddress', 'collectionZoneId', 'confirmedAt', 'confirmedBy', 'createdAt', 'createdBy', 'customerId', 'deliveryAddress', 'deliveryLatitude', 'deliveryLongitude', 'deliveryZoneId', 'depositAmount', 'depositHeldAmount', 'destination', 'discountAmount', 'discountReason', 'driveType', 'driverId', 'driverNightsAway', 'holdExpiresAt', 'id', 'noShowAt', 'notes', 'outOfTown', 'overrideBy', 'overrideReason', 'paidAmount', 'paymentPlan', 'pickupAt', 'priceSnapshot', 'protectionPlanId', 'publicTokenEncrypted', 'publicTokenHash', 'reference', 'reservationFeeAmount', 'returnAt', 'source', 'status', 'subtotalAmount', 'taxAmount', 'totalAmount', 'updatedAt'] as const
+  static $columns = ['actualPickupAt', 'actualReturnAt', 'balanceAmount', 'branchId', 'cancelReason', 'cancellationFeeAmount', 'cancelledAt', 'cancelledBy', 'carId', 'categoryId', 'collectionAddress', 'collectionZoneId', 'confirmedAt', 'confirmedBy', 'contactEmail', 'createdAt', 'createdBy', 'customerId', 'deliveryAddress', 'deliveryLatitude', 'deliveryLongitude', 'deliveryZoneId', 'depositAmount', 'depositHeldAmount', 'destination', 'discountAmount', 'discountReason', 'driveType', 'driverId', 'driverNightsAway', 'holdExpiresAt', 'id', 'noShowAt', 'notes', 'outOfTown', 'overrideBy', 'overrideReason', 'paidAmount', 'paymentPlan', 'pickupAt', 'priceSnapshot', 'protectionPlanId', 'publicTokenEncrypted', 'publicTokenHash', 'reference', 'reservationFeeAmount', 'returnAt', 'source', 'status', 'subtotalAmount', 'taxAmount', 'totalAmount', 'updatedAt'] as const
   $columns = BookingSchema.$columns
   @column.dateTime()
   declare actualPickupAt: DateTime | null
@@ -237,6 +237,8 @@ export class BookingSchema extends BaseModel {
   declare confirmedAt: DateTime | null
   @column()
   declare confirmedBy: string | null
+  @column()
+  declare contactEmail: string | null
   @column.dateTime({ autoCreate: true })
   declare createdAt: DateTime
   @column()

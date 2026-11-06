@@ -10,7 +10,11 @@ import CarAllocation from '#models/car_allocation'
 import Category from '#models/category'
 import ClosureDate from '#models/closure_date'
 import Customer from '#models/customer'
-import CustomerIdentity, { GHANA_CARD_PATTERN } from '#models/customer_identity'
+import CustomerIdentity, {
+  GHANA_CARD_PATTERN,
+  ID_TYPES,
+  LICENCE_TYPES,
+} from '#models/customer_identity'
 import DeliveryZone from '#models/delivery_zone'
 import Extra from '#models/extra'
 import File from '#models/file'
@@ -727,6 +731,23 @@ export default class PublicBookingService {
     const offered = await this.quote(input)
     for (const warning of offered.warnings) BookingService.refuseIfBlocking(warning, true)
 
+    const known = await Customer.query().where('phone', phone).whereNull('archived_at').first()
+    const licence = input.customer.licenceNumber
+      ? normalizeDocumentNumber('drivers_licence', input.customer.licenceNumber)
+      : null
+    const listed = await CustomerStatusService.matchingEntries({
+      customerId: known?.id,
+      phone,
+      numbers: [idNumber, ...(licence ? [licence] : [])],
+    })
+    if (CustomerStatusService.severityOf(listed) === 'block') {
+      // Never tell a website visitor why (a blacklist match is personal data)
+      throw new BookingError(
+        'customerId',
+        'We can’t take this booking online. Please call or WhatsApp us.'
+      )
+    }
+
     const customer = await this.customerFor(ctx, phone, { ...input.customer, idType, idNumber })
     const token = randomBytes(24).toString('base64url')
     const { booking } = await BookingService.create(
@@ -755,6 +776,7 @@ export default class PublicBookingService {
         publicTokenEncrypted: encryption.encrypt(token),
         deliveryLatitude: input.deliveryLatitude ?? null,
         deliveryLongitude: input.deliveryLongitude ?? null,
+        contactEmail: input.customer.email?.toLowerCase() ?? null,
       }
     )
 
@@ -848,10 +870,24 @@ export default class PublicBookingService {
           : []),
       ]
       for (const document of documents) {
+        // A phone number proves nothing: one current document of a kind is enough, or this
+        // one could be added to a real customer's record by anyone who knows their number
+        const kind = (ID_TYPES as readonly string[]).includes(document.type)
+          ? ID_TYPES
+          : LICENCE_TYPES
+        const today = DateTime.now().toISODate()!
         const onFile = await CustomerIdentity.query({ client: trx })
           .where('customer_id', customer.id)
-          .where('type', document.type)
-          .where('number', document.number)
+          .where((q) =>
+            q
+              .where((same) => same.where('type', document.type).where('number', document.number))
+              .orWhere((current) =>
+                current
+                  .whereIn('type', [...kind])
+                  .whereNot('status', 'rejected')
+                  .where((q2) => q2.whereNull('expires_on').orWhere('expires_on', '>=', today))
+              )
+          )
           .first()
         if (onFile) continue
         await CustomerIdentity.create(

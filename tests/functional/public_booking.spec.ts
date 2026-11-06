@@ -636,6 +636,108 @@ test.group('public website', (group) => {
     }
   })
 
+  test('an existing customer: typed email stays on the booking, a current document isn’t doubled', async ({
+    client,
+    assert,
+  }) => {
+    const { listed } = await setup()
+    const branch = await Branch.query().firstOrFail()
+    const known = await Customer.create({
+      branchId: branch.id,
+      fullName: 'Kofi Known',
+      phone: '+233209998877',
+      email: 'kofi@known.test',
+      verificationStatus: 'unverified',
+    })
+    await CustomerIdentity.createMany([
+      { customerId: known.id, type: 'ghana_card', number: 'GHA-111111111-1', status: 'verified' },
+      {
+        customerId: known.id,
+        type: 'drivers_licence',
+        number: 'OLD-LICENCE',
+        status: 'verified',
+        expiresOn: DateTime.now().minus({ days: 1 }),
+      },
+    ])
+    const made = await client
+      .post('/api/v1/public/bookings')
+      .json(booking(listed.id, '020 999 8877'))
+    made.assertStatus(201)
+    const saved = await Booking.findByOrFail('reference', json(made).data.reference)
+    assert.equal(saved.customerId, known.id)
+    assert.equal(saved.contactEmail, 'esi@example.com')
+    await known.refresh()
+    assert.equal(known.email, 'kofi@known.test')
+
+    const sent = await OutboundMessage.query()
+      .where('booking_id', saved.id)
+      .where('channel', 'email')
+      .where('kind', 'booking_received')
+    assert.deepEqual(
+      sent.map((message) => message.to),
+      ['esi@example.com']
+    )
+
+    // The card on file stays alone; the expired licence makes room for the typed one
+    const documents = await CustomerIdentity.query()
+      .where('customer_id', known.id)
+      .orderBy('number', 'asc')
+    assert.deepEqual(
+      documents.map((document) => document.number),
+      ['DL-123456', 'GHA-111111111-1', 'OLD-LICENCE']
+    )
+  })
+
+  test('a blacklisted number is refused before anything is saved', async ({ client, assert }) => {
+    const { listed } = await setup()
+    await BlacklistEntry.create({
+      ghanaCardNo: ghanaCard('0245550021'),
+      reason: 'unpaid_balance',
+      severity: 'block',
+    })
+    const refused = await client
+      .post('/api/v1/public/bookings')
+      .json(booking(listed.id, '0245550021'))
+    refused.assertStatus(422)
+    assert.include(json(refused).message, 'can’t take this booking online')
+    assert.notInclude(json(refused).message, 'blacklist')
+    assert.isNull(await Customer.findBy('phone', '+233245550021'))
+    assert.isNull(await CustomerIdentity.findBy('number', ghanaCard('0245550021')))
+  })
+
+  test('part paid past its hold: the car stays, staff are told once', async ({
+    client,
+    assert,
+  }) => {
+    const { listed, owner } = await setup()
+    await AlertRecipient.create({
+      name: 'Ama',
+      phone: '+233201112233',
+      active: true,
+      alerts: { part_paid_hold: ['sms'] },
+    })
+    const made = await client.post('/api/v1/public/bookings').json(booking(listed.id))
+    made.assertStatus(201)
+    const saved = await Booking.findByOrFail('reference', json(made).data.reference)
+    const paid = await client
+      .post(`/api/v1/admin/bookings/${saved.id}/payments`)
+      .json({ type: 'rental', method: 'cash', amount: 100_00 })
+      .loginAs(owner)
+    paid.assertStatus(201)
+
+    const later = DateTime.now().plus({ days: 2 })
+    await BookingService.expireHolds(later)
+    await BookingService.expireHolds(later)
+    await saved.refresh()
+    assert.equal(saved.status, 'pending')
+    const alerts = await OutboundMessage.query()
+      .where('booking_id', saved.id)
+      .where('kind', 'staff_part_paid_hold')
+    assert.lengthOf(alerts, 1)
+    assert.include(alerts[0].body, saved.reference)
+    assert.include(alerts[0].body, 'still owed')
+  })
+
   test('staff alerts go to the alert list, by the channels each person chose', async ({
     client,
     assert,

@@ -34,6 +34,12 @@ export const STAFF_ALERTS = [
     defaults: ['email'],
   },
   {
+    key: 'part_paid_hold',
+    label: 'Part paid and past its hold',
+    description: 'A booking has money on it but isn’t paid in full, and its hold has ended.',
+    defaults: ['sms', 'email'],
+  },
+  {
     key: 'return_overdue',
     label: 'Car not returned on time',
     description: 'A rental is past its return time and the car isn’t back yet.',

@@ -16,7 +16,9 @@ import OdometerLog from '#models/odometer_log'
 import ChecklistItem from '#models/checklist_item'
 import TermsVersion from '#models/terms_version'
 import Fee from '#models/fee'
+import AlertRecipient from '#models/alert_recipient'
 import Booking from '#models/booking'
+import OutboundMessage from '#models/outbound_message'
 import CarAllocation from '#models/car_allocation'
 import BookingService from '#services/bookings/booking_service'
 import HandoverPdfService from '#services/handover/handover_pdf_service'
@@ -442,7 +444,7 @@ test.group('check-in', (group) => {
     assert.isBelow(allocation.endsAt.toMillis(), booking.returnAt.toMillis())
   })
 
-  test('an overdue car with a booking right after it: nothing moves, nothing breaks', async ({
+  test('an overdue car with a booking the next day: held up to it, and the alert names it', async ({
     client,
     assert,
   }) => {
@@ -460,12 +462,25 @@ test.group('check-in', (group) => {
       })
       .loginAs(ctx.owner)
     next.assertStatus(201)
+    await AlertRecipient.create({
+      name: 'Ama',
+      phone: '+233201112233',
+      active: true,
+      alerts: { return_overdue: ['sms'] },
+    })
     const held = await CarAllocation.findByOrFail('booking_id', second.id)
-    const endsAt = held.endsAt.toMillis()
+    const waiting = await CarAllocation.findByOrFail('booking_id', json(next).data.id)
     const overdue = await Booking.findOrFail(second.id)
     await BookingService.alertOverdueReturns(overdue.returnAt.plus({ hours: 3 }))
     await held.refresh()
-    assert.equal(held.endsAt.toMillis(), endsAt)
+    // A day on would run into the next booking: only up to it, turnaround included
+    assert.equal(held.endsAtWithBuffer.toMillis(), waiting.startsAt.toMillis())
+
+    const alert = await OutboundMessage.findByOrFail({
+      booking_id: second.id,
+      kind: 'staff_return_overdue',
+    })
+    assert.include(alert.body, `Next booking ${json(next).data.reference} needs this car`)
   })
 
   test('compare with check-out, propose charges, waive with a reason, car returned', async ({

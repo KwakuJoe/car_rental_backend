@@ -41,6 +41,8 @@ export type CreateOptions = {
   /** The map pin the customer dropped for the delivery */
   deliveryLatitude?: number | null
   deliveryLongitude?: number | null
+  /** The email typed with a website booking: its messages go there */
+  contactEmail?: string | null
 }
 export type BookingWarning = { code: string; message: string }
 
@@ -293,6 +295,7 @@ export default class BookingService {
             deliveryAddress: payload.deliveryAddress ?? null,
             deliveryLatitude: options.deliveryLatitude?.toString() ?? null,
             deliveryLongitude: options.deliveryLongitude?.toString() ?? null,
+            contactEmail: options.contactEmail ?? null,
             collectionZoneId: payload.collectionZoneId ?? null,
             collectionAddress: payload.collectionAddress ?? null,
             outOfTown: payload.driveType === 'chauffeur' && !!payload.outOfTown,
@@ -573,32 +576,77 @@ export default class BookingService {
       if (booking.source === 'website') await BookingMessages.expired(booking)
       await this.alertEnded(booking, 'expired')
     }
+    await this.alertPartPaidHolds(now)
     return due.length
   }
 
   /**
-   * The car isn't back, so it can't be sold: keep it busy for another day (check-in frees it).
-   * shortcut: when the next booking starts within that day the car stays as booked and only
-   * the alert goes out, until overdue cars can be moved onto other bookings automatically.
+   * The car isn't back, so it can't be sold: keep it busy for another day, or up to the next
+   * booking (check-in frees it). Returns the booking that's waiting for this car, if any.
    */
   private static async holdOverdueCar(booking: Booking, now: DateTime) {
-    const until = now.plus({ hours: 24 }).toISO()!
-    try {
-      await db.transaction((trx) =>
-        CarAllocation.query({ client: trx })
-          .where('booking_id', booking.id)
-          .where('active', true)
-          .update({
-            ends_at: until,
-            ends_at_with_buffer: db.raw('?::timestamptz + make_interval(mins => buffer_minutes)', [
-              until,
-            ]),
-            updated_at: new Date(),
-          })
-      )
-    } catch (error) {
-      if ((error as { code?: string })?.code !== '23P01') throw error
-      logger.warn({ bookingId: booking.id }, 'Overdue car clashes with its next booking')
+    const current = await CarAllocation.query()
+      .where('booking_id', booking.id)
+      .where('active', true)
+      .first()
+    if (!current) return null
+    const next = await CarAllocation.query()
+      .where('car_id', current.carId)
+      .where('active', true)
+      .whereNot('id', current.id)
+      .where('starts_at', '>', current.startsAt.toISO()!)
+      .orderBy('starts_at', 'asc')
+      .first()
+    const upToNext = next?.startsAt.minus({ minutes: current.bufferMinutes })
+    const aDayOn = now.plus({ hours: 24 })
+    const until = upToNext && upToNext < aDayOn ? upToNext : aDayOn
+    if (until > current.endsAt) {
+      try {
+        await db.transaction((trx) =>
+          CarAllocation.query({ client: trx })
+            .where('id', current.id)
+            .update({
+              ends_at: until.toISO()!,
+              ends_at_with_buffer: until.plus({ minutes: current.bufferMinutes }).toISO()!,
+              updated_at: new Date(),
+            })
+        )
+      } catch (error) {
+        // Something was booked in the same moment: that booking keeps its time
+        if ((error as { code?: string })?.code !== '23P01') throw error
+        logger.warn({ bookingId: booking.id }, 'Overdue car clashes with its next booking')
+      }
+    }
+    return next?.bookingId ? Booking.find(next.bookingId) : null
+  }
+
+  /** Staff alert, once per booking: money on it, not paid in full, and its hold has ended. */
+  private static async alertPartPaidHolds(now: DateTime) {
+    const partPaid = await Booking.query()
+      .where('status', 'pending')
+      .whereNotNull('hold_expires_at')
+      .where('hold_expires_at', '<', now.toSQL()!)
+      .where('paid_amount', '>', 0)
+    for (const booking of partPaid) {
+      const about = await StaffAlerts.describe(booking)
+      const money = `${formatMoney(booking.paidAmount)} paid, ${formatMoney(booking.balanceAmount)} still owed`
+      await StaffAlerts.send('part_paid_hold', {
+        bookingId: booking.id,
+        oncePerBooking: true,
+        sms: `Part paid: ${booking.reference} (${about.customer}, ${about.phone}), ${money}. The hold has ended and the car stays held until you act.`,
+        email: {
+          subject: `Part paid, hold ended - ${booking.reference}`,
+          preheader: money,
+          eyebrow: { text: 'Part paid' },
+          heading: `${about.customer} hasn’t finished paying`,
+          paragraphs: [
+            `${money}. The hold has ended, but the booking won’t expire because money was taken. Get the rest and confirm it, or cancel and refund.`,
+          ],
+          details: { rows: about.rows },
+          path: `/dashboard/bookings/${booking.id}`,
+          buttonLabel: 'Open the booking',
+        },
+      })
     }
   }
 
@@ -691,18 +739,23 @@ export default class BookingService {
       .where('return_at', '<', now.minus({ minutes: grace }).toSQL()!)
     let alerted = 0
     for (const booking of late) {
-      await this.holdOverdueCar(booking, now)
+      const waiting = await this.holdOverdueCar(booking, now)
       const about = await StaffAlerts.describe(booking)
+      const waitingAbout = waiting ? await StaffAlerts.describe(waiting) : null
+      const nextUp = waitingAbout
+        ? `Next booking ${waiting!.reference} needs this car at ${waitingAbout.pickup}.`
+        : null
       alerted += await StaffAlerts.send('return_overdue', {
         bookingId: booking.id,
         oncePerBooking: true,
-        sms: `Overdue: ${about.car} (${booking.reference}) was due back ${about.returns}. Customer ${about.customer}, ${about.phone}.`,
+        sms: `Overdue: ${about.car} (${booking.reference}) was due back ${about.returns}. Customer ${about.customer}, ${about.phone}.${nextUp ? ` ${nextUp}` : ''}`,
         email: {
           subject: `Car not returned - ${booking.reference}`,
           preheader: `${about.car} was due back ${about.returns}.`,
           eyebrow: { text: 'Return overdue' },
           heading: `${about.car} is overdue`,
           paragraphs: [
+            ...(nextUp ? [nextUp] : []),
             `It was due back ${about.returns}. Contact ${about.customer} on ${about.phone} - late hours are charged at check-in under the terms.`,
           ],
           details: { rows: about.rows },

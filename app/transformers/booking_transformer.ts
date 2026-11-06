@@ -53,6 +53,7 @@ export function bookingToJson(booking: Booking, options: { graceMinutes?: number
     deliveryLatitude: booking.deliveryLatitude === null ? null : Number(booking.deliveryLatitude),
     deliveryLongitude:
       booking.deliveryLongitude === null ? null : Number(booking.deliveryLongitude),
+    contactEmail: booking.contactEmail,
     collectionZoneId: booking.collectionZoneId,
     collectionAddress: booking.collectionAddress,
     outOfTown: booking.outOfTown,

@@ -90,7 +90,8 @@ export default class BookingMessages {
       body: sms,
       bookingId: booking.id,
     })
-    if (c.customer.email) {
+    const emailTo = booking.contactEmail ?? c.customer.email
+    if (emailTo) {
       const { html, text } = renderContent(
         c.brand,
         email,
@@ -98,7 +99,7 @@ export default class BookingMessages {
       )
       await MessageService.queue({
         channel: 'email',
-        to: c.customer.email,
+        to: emailTo,
         kind,
         subject: email.subject,
         body: text,
