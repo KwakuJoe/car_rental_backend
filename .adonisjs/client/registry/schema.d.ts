@@ -59,6 +59,19 @@ export interface Registry {
       rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/public_controller').default['car']>>> | { status: 422; response: { errors: SimpleError[] } }
     }
   }
+  'public.public.availability': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/public/cars/:id/availability'
+    types: {
+      body: {}
+      paramsTuple: [ParamValue]
+      params: { id: ParamValue }
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/public').publicAvailabilityValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/public_controller').default['availability']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/public_controller').default['availability']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/public_controller').default['availability']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
   'public.public.quote': {
     methods: ["POST"]
     pattern: '/api/v1/public/quotes'
@@ -2735,6 +2748,45 @@ export interface Registry {
       response: ExtractResponse<Awaited<ReturnType<import('#controllers/admin/closure_dates_controller').default['destroy']>>>
       errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/admin/closure_dates_controller').default['destroy']>>>
       rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/admin/closure_dates_controller').default['destroy']>>>
+    }
+  }
+  'admin.messages.index': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/admin/messages'
+    types: {
+      body: {}
+      paramsTuple: []
+      params: {}
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/message').listMessagesValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/admin/messages_controller').default['index']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/admin/messages_controller').default['index']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/admin/messages_controller').default['index']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'admin.messages.show': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/admin/messages/:id'
+    types: {
+      body: {}
+      paramsTuple: [ParamValue]
+      params: { id: ParamValue }
+      query: {}
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/admin/messages_controller').default['show']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/admin/messages_controller').default['show']>>>
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/admin/messages_controller').default['show']>>>
+    }
+  }
+  'admin.messages.retry': {
+    methods: ["POST"]
+    pattern: '/api/v1/admin/messages/:id/retry'
+    types: {
+      body: {}
+      paramsTuple: [ParamValue]
+      params: { id: ParamValue }
+      query: {}
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/admin/messages_controller').default['retry']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/admin/messages_controller').default['retry']>>>
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/admin/messages_controller').default['retry']>>>
     }
   }
   'admin.alert_recipients.index': {

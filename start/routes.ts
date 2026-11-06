@@ -37,6 +37,9 @@ router
         router.get('site', [controllers.Public, 'site']).use(publicReadThrottle)
         router.get('cars', [controllers.Public, 'cars']).use(publicReadThrottle)
         router.get('cars/:id', [controllers.Public, 'car']).use(publicReadThrottle)
+        router
+          .get('cars/:id/availability', [controllers.Public, 'availability'])
+          .use(publicReadThrottle)
         router.post('quotes', [controllers.Public, 'quote']).use(publicReadThrottle)
         router.post('bookings', [controllers.Public, 'book']).use(publicBookThrottle)
         router.post('bookings/lookup', [controllers.Public, 'lookup']).use(publicLookupThrottle)

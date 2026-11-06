@@ -8,6 +8,7 @@ export type ScannedRoutes = {
     'public.public.site': { paramsTuple?: []; params?: {} }
     'public.public.cars': { paramsTuple?: []; params?: {} }
     'public.public.car': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'public.public.availability': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'public.public.quote': { paramsTuple?: []; params?: {} }
     'public.public.book': { paramsTuple?: []; params?: {} }
     'public.public.lookup': { paramsTuple?: []; params?: {} }
@@ -214,6 +215,9 @@ export type ScannedRoutes = {
     'admin.closure_dates.index': { paramsTuple: [ParamValue]; params: {'branchId': ParamValue} }
     'admin.closure_dates.store': { paramsTuple: [ParamValue]; params: {'branchId': ParamValue} }
     'admin.closure_dates.destroy': { paramsTuple: [ParamValue,ParamValue]; params: {'branchId': ParamValue,'id': ParamValue} }
+    'admin.messages.index': { paramsTuple?: []; params?: {} }
+    'admin.messages.show': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'admin.messages.retry': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'admin.alert_recipients.index': { paramsTuple?: []; params?: {} }
     'admin.alert_recipients.store': { paramsTuple?: []; params?: {} }
     'admin.alert_recipients.update': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
@@ -224,6 +228,7 @@ export type ScannedRoutes = {
     'public.public.site': { paramsTuple?: []; params?: {} }
     'public.public.cars': { paramsTuple?: []; params?: {} }
     'public.public.car': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'public.public.availability': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'public.public.booking': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
     'account.profile.show': { paramsTuple?: []; params?: {} }
     'admin.users.index': { paramsTuple?: []; params?: {} }
@@ -305,12 +310,15 @@ export type ScannedRoutes = {
     'admin.branches.show': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'admin.opening_hours.index': { paramsTuple: [ParamValue]; params: {'branchId': ParamValue} }
     'admin.closure_dates.index': { paramsTuple: [ParamValue]; params: {'branchId': ParamValue} }
+    'admin.messages.index': { paramsTuple?: []; params?: {} }
+    'admin.messages.show': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'admin.alert_recipients.index': { paramsTuple?: []; params?: {} }
   }
   HEAD: {
     'public.public.site': { paramsTuple?: []; params?: {} }
     'public.public.cars': { paramsTuple?: []; params?: {} }
     'public.public.car': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'public.public.availability': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'public.public.booking': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
     'account.profile.show': { paramsTuple?: []; params?: {} }
     'admin.users.index': { paramsTuple?: []; params?: {} }
@@ -392,6 +400,8 @@ export type ScannedRoutes = {
     'admin.branches.show': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'admin.opening_hours.index': { paramsTuple: [ParamValue]; params: {'branchId': ParamValue} }
     'admin.closure_dates.index': { paramsTuple: [ParamValue]; params: {'branchId': ParamValue} }
+    'admin.messages.index': { paramsTuple?: []; params?: {} }
+    'admin.messages.show': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'admin.alert_recipients.index': { paramsTuple?: []; params?: {} }
   }
   POST: {
@@ -468,6 +478,7 @@ export type ScannedRoutes = {
     'admin.taxes.store': { paramsTuple?: []; params?: {} }
     'admin.branches.store': { paramsTuple?: []; params?: {} }
     'admin.closure_dates.store': { paramsTuple: [ParamValue]; params: {'branchId': ParamValue} }
+    'admin.messages.retry': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'admin.alert_recipients.store': { paramsTuple?: []; params?: {} }
     'admin.alert_recipients.test': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
   }

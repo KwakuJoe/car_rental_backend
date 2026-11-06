@@ -181,8 +181,8 @@ export default class CheckOutService {
         booking.driveType === 'self_drive' ? 'ID and driving licence verified' : 'ID verified',
         !requireVerified || verified,
         booking.driveType === 'self_drive'
-          ? 'Verify the customer’s ID and driving licence (customer page → ID & licence).'
-          : 'Verify the customer’s ID (customer page → ID & licence).'
+          ? 'Check the customer’s ID and driving licence against the real cards, then verify them.'
+          : 'Check the customer’s ID against the real card, then verify it.'
       ),
       ...(booking.driveType === 'chauffeur'
         ? [

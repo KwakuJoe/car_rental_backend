@@ -31,7 +31,14 @@ export type BookingStatus = (typeof BOOKING_STATUSES)[number]
 /** Statuses that hold the car (an active allocation) */
 export const HOLDING_STATUSES: BookingStatus[] = ['pending', 'confirmed', 'on_rent']
 
-export const BOOKING_SOURCES = ['walk_in', 'phone', 'whatsapp', 'website', 'corporate'] as const
+export const BOOKING_SOURCES = [
+  'walk_in',
+  'phone',
+  'whatsapp',
+  'website',
+  'corporate',
+  'agent_referral',
+] as const
 export type BookingSource = (typeof BOOKING_SOURCES)[number]
 
 export default class Booking extends compose(BookingSchema, withUlid) {

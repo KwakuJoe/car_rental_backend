@@ -207,7 +207,7 @@ export class BookingModificationSchema extends BaseModel {
 }
 
 export class BookingSchema extends BaseModel {
-  static $columns = ['actualPickupAt', 'actualReturnAt', 'balanceAmount', 'branchId', 'cancelReason', 'cancellationFeeAmount', 'cancelledAt', 'cancelledBy', 'carId', 'categoryId', 'collectionAddress', 'collectionZoneId', 'confirmedAt', 'confirmedBy', 'createdAt', 'createdBy', 'customerId', 'deliveryAddress', 'deliveryZoneId', 'depositAmount', 'depositHeldAmount', 'destination', 'discountAmount', 'discountReason', 'driveType', 'driverId', 'driverNightsAway', 'holdExpiresAt', 'id', 'noShowAt', 'notes', 'outOfTown', 'overrideBy', 'overrideReason', 'paidAmount', 'paymentPlan', 'pickupAt', 'priceSnapshot', 'protectionPlanId', 'publicTokenEncrypted', 'publicTokenHash', 'reference', 'reservationFeeAmount', 'returnAt', 'source', 'status', 'subtotalAmount', 'taxAmount', 'totalAmount', 'updatedAt'] as const
+  static $columns = ['actualPickupAt', 'actualReturnAt', 'balanceAmount', 'branchId', 'cancelReason', 'cancellationFeeAmount', 'cancelledAt', 'cancelledBy', 'carId', 'categoryId', 'collectionAddress', 'collectionZoneId', 'confirmedAt', 'confirmedBy', 'createdAt', 'createdBy', 'customerId', 'deliveryAddress', 'deliveryLatitude', 'deliveryLongitude', 'deliveryZoneId', 'depositAmount', 'depositHeldAmount', 'destination', 'discountAmount', 'discountReason', 'driveType', 'driverId', 'driverNightsAway', 'holdExpiresAt', 'id', 'noShowAt', 'notes', 'outOfTown', 'overrideBy', 'overrideReason', 'paidAmount', 'paymentPlan', 'pickupAt', 'priceSnapshot', 'protectionPlanId', 'publicTokenEncrypted', 'publicTokenHash', 'reference', 'reservationFeeAmount', 'returnAt', 'source', 'status', 'subtotalAmount', 'taxAmount', 'totalAmount', 'updatedAt'] as const
   $columns = BookingSchema.$columns
   @column.dateTime()
   declare actualPickupAt: DateTime | null
@@ -245,6 +245,10 @@ export class BookingSchema extends BaseModel {
   declare customerId: string
   @column()
   declare deliveryAddress: string | null
+  @column()
+  declare deliveryLatitude: string | null
+  @column()
+  declare deliveryLongitude: string | null
   @column()
   declare deliveryZoneId: string | null
   @column()

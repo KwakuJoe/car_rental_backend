@@ -8,6 +8,7 @@ import Business from '#models/business'
 import Car from '#models/car'
 import Category from '#models/category'
 import Customer from '#models/customer'
+import CustomerIdentity from '#models/customer_identity'
 import Extra from '#models/extra'
 import Notification from '#models/notification'
 import OutboundMessage from '#models/outbound_message'
@@ -19,6 +20,7 @@ import Role from '#models/role'
 import User from '#models/user'
 import BookingService from '#services/bookings/booking_service'
 import Reminders from '#services/messages/reminders'
+import SettingsService from '#services/settings/settings_service'
 
 const json = (response: { body(): unknown }) => response.body() as Record<string, any>
 
@@ -88,11 +90,23 @@ const trip = (carId: string) => ({
   driveType: 'self_drive' as const,
 })
 
+/** One Ghana Card per phone, so different phones are different people */
+const ghanaCard = (phone: string) => `GHA-${phone.replace(/\D/g, '').slice(-9)}-1`
+
 const booking = (carId: string, phone = '0241112233', extra: Record<string, unknown> = {}) => ({
   ...trip(carId),
-  paymentPlan: 'deposit' as const,
+  deliveryAddress: '12 Oxford Street, Osu, Accra',
+  deliveryLatitude: 5.5571,
+  deliveryLongitude: -0.1818,
   acceptTerms: true as const,
-  customer: { fullName: 'Esi Mensah', phone, email: 'esi@example.com', dateOfBirth: '1990-04-04' },
+  customer: {
+    fullName: 'Esi Mensah',
+    phone,
+    email: 'esi@example.com',
+    ghanaCardNumber: ghanaCard(phone),
+    licenceNumber: 'DL-123456',
+    licenceExpiresOn: '2032-01-31',
+  },
   ...extra,
 })
 
@@ -142,7 +156,7 @@ test.group('public website', (group) => {
     assert.lengthOf(pricing.categories, 1)
     const economy = pricing.categories[0]
     assert.equal(economy.carsCount, 1)
-    assert.equal(economy.securityDeposit, 50_000)
+    assert.equal(economy.securityDeposit, 0) // none online
     assert.equal(economy.selfDrive.daily, 40_000)
     assert.equal(economy.selfDrive.weekly, 245_000)
     assert.isNull(economy.chauffeur)
@@ -163,6 +177,7 @@ test.group('public website', (group) => {
     const site = json(await client.get('/api/v1/public/site')).data
     assert.equal(site.business.name, 'Wynk')
     assert.isTrue(site.rules.onlineBookings)
+    assert.equal(site.rules.fleetView, 'categories')
     assert.notProperty(site.business, 'tin')
 
     const undated = json(await client.get('/api/v1/public/cars')).data
@@ -200,16 +215,35 @@ test.group('public website', (group) => {
     assert.notEqual(saved.publicTokenHash, token) // only the hash is stored
     const holdHours = saved.holdExpiresAt!.diff(DateTime.now(), 'hours').hours
     assert.closeTo(holdHours, 24, 0.1)
+    // Paid in full, no security deposit; delivered to the address and pin they gave
+    assert.equal(saved.depositAmount, 0)
+    assert.equal(saved.reservationFeeAmount, saved.totalAmount)
+    assert.equal(saved.paymentPlan, 'full')
+    assert.equal(saved.deliveryAddress, '12 Oxford Street, Osu, Accra')
+    assert.equal(Number(saved.deliveryLatitude), 5.5571)
     const customer = await Customer.findOrFail(saved.customerId)
     assert.equal(customer.phone, '+233241112233')
     assert.equal(customer.source, 'website')
+    const documents = await CustomerIdentity.query()
+      .where('customer_id', customer.id)
+      .orderBy('type')
+    assert.deepEqual(
+      documents.map((document) => [document.type, document.number, document.status]),
+      [
+        ['drivers_licence', 'DL-123456', 'pending'],
+        ['ghana_card', 'GHA-241112233-1', 'pending'],
+      ]
+    )
     const alerts = await Notification.query().where('type', 'booking.online')
     assert.isAbove(alerts.length, 0)
 
     const page = json(await client.get(`/api/v1/public/bookings/${token}`)).data
     assert.equal(page.status, 'pending')
     assert.equal(page.payTo.momo.number, '+233241234567')
-    assert.equal(page.owedNow, saved.reservationFeeAmount)
+    assert.equal(page.owedNow, saved.totalAmount)
+    assert.equal(page.securityDeposit, 0)
+    assert.equal(page.delivery.address, '12 Oxford Street, Osu, Accra')
+    assert.equal(page.delivery.longitude, -0.1818)
     assert.equal(page.customerFirstName, 'Esi')
     assert.notProperty(page, 'customer')
 
@@ -285,7 +319,7 @@ test.group('public website', (group) => {
     })
     const made = await client
       .post('/api/v1/public/bookings')
-      .json(booking(listed.id, '020 999 8877', { paymentPlan: 'full' }))
+      .json(booking(listed.id, '020 999 8877'))
     made.assertStatus(201)
     await known.refresh()
     assert.equal(known.fullName, 'Kofi Known')
@@ -337,6 +371,88 @@ test.group('public website', (group) => {
       .post('/api/v1/public/bookings')
       .json(booking(listed.id, '0245556699', { website: 'https://spam.example' }))
     bot.assertStatus(422)
+  })
+
+  test('refused: a Ghana Card on another account; self-drive without a licence', async ({
+    client,
+    assert,
+  }) => {
+    const { listed } = await setup()
+    const branch = await Branch.query().firstOrFail()
+    const other = await Customer.create({
+      branchId: branch.id,
+      fullName: 'Kofi Known',
+      phone: '+233209998877',
+      verificationStatus: 'unverified',
+    })
+    await CustomerIdentity.create({
+      customerId: other.id,
+      type: 'ghana_card',
+      number: 'GHA-209998877-1',
+      status: 'verified',
+    })
+    const borrowed = await client.post('/api/v1/public/bookings').json(
+      booking(listed.id, '0245556611', {
+        customer: {
+          ...booking(listed.id, '0245556611').customer,
+          ghanaCardNumber: 'gha 209998877 1', // typed loosely: still matched
+        },
+      })
+    )
+    borrowed.assertStatus(422)
+    assert.include(json(borrowed).message, 'another account')
+
+    const noLicence = await client.post('/api/v1/public/bookings').json(
+      booking(listed.id, '0245556622', {
+        customer: { ...booking(listed.id, '0245556622').customer, licenceNumber: null },
+      })
+    )
+    noLicence.assertStatus(422)
+    assert.equal(json(noLicence).errors[0].field, 'licenceNumber')
+  })
+
+  test('availability: busy ranges with the turnaround, whole days off, times only', async ({
+    client,
+    assert,
+  }) => {
+    const { listed, hidden } = await setup()
+    const made = await client.post('/api/v1/public/bookings').json(booking(listed.id))
+    made.assertStatus(201)
+    const buffer = await SettingsService.get('booking.turnaround_buffer_minutes')
+
+    const response = await client
+      .get(`/api/v1/public/cars/${listed.id}/availability`)
+      .qs({ from: '2030-03-01', to: '2030-03-10' })
+    response.assertStatus(200)
+    const data = json(response).data
+    assert.equal(data.timezone, 'Africa/Accra')
+    assert.lengthOf(data.busy, 1)
+    assert.equal(
+      DateTime.fromISO(data.busy[0].from).toISO(),
+      DateTime.fromISO('2030-03-04T09:00:00Z').toISO()
+    )
+    assert.equal(
+      DateTime.fromISO(data.busy[0].to).toMillis(),
+      DateTime.fromISO('2030-03-07T09:00:00Z').plus({ minutes: buffer }).toMillis()
+    )
+    // Pickup and return days are only partly taken: still pickable
+    assert.deepEqual(data.unavailableDays, ['2030-03-05', '2030-03-06'])
+    assert.notProperty(data.busy[0], 'bookingId')
+
+    // Default window: from today, nothing booked yet
+    const now = json(await client.get(`/api/v1/public/cars/${listed.id}/availability`)).data
+    assert.deepEqual(now.busy, [])
+
+    const hiddenCar = await client.get(`/api/v1/public/cars/${hidden.id}/availability`)
+    hiddenCar.assertStatus(404)
+    const tooLong = await client
+      .get(`/api/v1/public/cars/${listed.id}/availability`)
+      .qs({ from: '2030-01-01', to: '2030-12-31' })
+    tooLong.assertStatus(422)
+    const past = await client
+      .get(`/api/v1/public/cars/${listed.id}/availability`)
+      .qs({ from: '2020-01-01', to: '2020-01-10' })
+    past.assertStatus(422)
   })
 
   test('staff alerts go to the alert list, by the channels each person chose', async ({

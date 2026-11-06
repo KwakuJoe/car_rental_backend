@@ -58,7 +58,11 @@ export default class BookingMessages {
       pickup: pickup.toFormat('ccc d LLL, HH:mm'),
       returns: booking.returnAt.setZone(tz).toFormat('ccc d LLL, HH:mm'),
       hold: booking.holdExpiresAt?.setZone(tz).toFormat('ccc d LLL, HH:mm') ?? null,
-      where: zone ? `Delivered - ${zone.name}` : 'Our office',
+      where: booking.deliveryAddress
+        ? `Delivered - ${booking.deliveryAddress}`
+        : zone
+          ? `Delivered - ${zone.name}`
+          : 'Our office',
     }
   }
 
@@ -188,7 +192,9 @@ export default class BookingMessages {
                     amount: {
                       label: 'Balance at pickup',
                       value: formatMoney(balance),
-                      note: 'Plus the refundable security deposit, paid at pickup.',
+                      ...(booking.depositAmount
+                        ? { note: 'Plus the refundable security deposit, paid at pickup.' }
+                        : {}),
                     },
                   }
                 : {}),
@@ -275,9 +281,10 @@ export default class BookingMessages {
       const c = await this.context(booking)
       const url = this.link(booking)
       const balance = Math.max(0, booking.balanceAmount)
-      const place = booking.deliveryZoneId
-        ? `we bring it to you (${c.where.replace('Delivered - ', '')})`
-        : `at our office${c.brand.address ? `, ${c.brand.address}` : ''}`
+      const place =
+        booking.deliveryAddress || booking.deliveryZoneId
+          ? `we bring it to you (${c.where.replace('Delivered - ', '')})`
+          : `at our office${c.brand.address ? `, ${c.brand.address}` : ''}`
       await this.send(
         booking,
         'pickup_reminder',
@@ -293,7 +300,9 @@ export default class BookingMessages {
                 amount: {
                   label: 'Balance at pickup',
                   value: formatMoney(balance),
-                  note: 'Plus the refundable security deposit.',
+                  ...(booking.depositAmount
+                    ? { note: 'Plus the refundable security deposit.' }
+                    : {}),
                 },
               }
             : {}),
@@ -326,9 +335,10 @@ export default class BookingMessages {
       const c = await this.context(booking)
       const balance = Math.max(0, booking.balanceAmount)
       const selfDrive = booking.driveType === 'self_drive'
-      const place = booking.deliveryZoneId
-        ? `we bring it to you (${c.where.replace('Delivered - ', '')})`
-        : `at our office${c.brand.address ? `, ${c.brand.address}` : ''}`
+      const place =
+        booking.deliveryAddress || booking.deliveryZoneId
+          ? `we bring it to you (${c.where.replace('Delivered - ', '')})`
+          : `at our office${c.brand.address ? `, ${c.brand.address}` : ''}`
       const bring = selfDrive
         ? 'Bring your Ghana Card (or passport) and driving licence.'
         : 'Bring your Ghana Card (or passport).'

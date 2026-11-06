@@ -3,6 +3,7 @@ import Booking from '#models/booking'
 import BookingCharge from '#models/booking_charge'
 import Car from '#models/car'
 import CarDamage from '#models/car_damage'
+import CustomerIdentity from '#models/customer_identity'
 import type Inspection from '#models/inspection'
 import TermsVersion from '#models/terms_version'
 import type User from '#models/user'
@@ -10,7 +11,9 @@ import { BookingError } from '#services/bookings/booking_service'
 import CheckInService from '#services/handover/check_in_service'
 import CheckOutService from '#services/handover/check_out_service'
 import SettingsService from '#services/settings/settings_service'
+import { identityToJson } from '#transformers/customer_transformer'
 import { damageToJson, inspectionToJson } from '#transformers/inspection_transformer'
+import { userCan } from '#helpers/permissions'
 import {
   completeCheckInValidator,
   completeCheckOutValidator,
@@ -42,7 +45,7 @@ export default class HandoverController {
   }
 
   /** Everything the screen needs, in one request. */
-  private async screen(kind: Kind, booking: Booking, inspection: Inspection) {
+  private async screen(kind: Kind, booking: Booking, inspection: Inspection, user: User) {
     await inspection.load('photos', (photos) => photos.preload('file').orderBy('created_at', 'asc'))
     const [car, damages, requirePhotos] = await Promise.all([
       Car.findOrFail(booking.carId),
@@ -66,10 +69,22 @@ export default class HandoverController {
       requirePhotos,
     }
     if (kind === 'check-out') {
-      const terms = await TermsVersion.current()
+      const [terms, documents, canViewDocuments, canVerifyDocuments] = await Promise.all([
+        TermsVersion.current(),
+        CustomerIdentity.query()
+          .where('customer_id', booking.customerId)
+          .preload('verifier')
+          .orderBy('created_at', 'asc'),
+        userCan(user, 'customers.view_documents'),
+        userCan(user, 'customers.verify'),
+      ])
       return {
         ...base,
         terms: terms ? { id: terms.id, version: terms.version, body: terms.body } : null,
+        // Staff compare these with the real cards here, then verify on this screen
+        customerId: booking.customerId,
+        documents: documents.map((document) => identityToJson(document, canViewDocuments)),
+        canVerifyDocuments,
       }
     }
     const charges = await BookingCharge.query()
@@ -105,7 +120,10 @@ export default class HandoverController {
       await action(booking, inspection, user)
       await booking.refresh()
       await inspection.refresh()
-      return response.ok({ message: 'OK', data: await this.screen(kind, booking, inspection) })
+      return response.ok({
+        message: 'OK',
+        data: await this.screen(kind, booking, inspection, user),
+      })
     } catch (error) {
       if (error instanceof BookingError) return fail(response, error)
       throw error

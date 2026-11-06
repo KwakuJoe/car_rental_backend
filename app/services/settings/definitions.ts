@@ -100,12 +100,31 @@ export const settingDefinitions = {
       'Turn off to stop new online bookings (the website still shows the cars and asks customers to call).',
     default: true,
   },
+  'booking.website_fleet_view': {
+    group: 'bookings',
+    type: 'enum',
+    label: 'Website fleet display',
+    description: 'How the "Our fleet" section on the website shows the cars.',
+    default: 'categories',
+    options: [
+      {
+        value: 'categories',
+        label: 'Grouped by category',
+        description: 'Categories first, then their cars.',
+      },
+      {
+        value: 'cars',
+        label: 'Just the cars',
+        description: 'Every car in one list, no groupings.',
+      },
+    ],
+  },
   'booking.online_hold_hours': {
     group: 'bookings',
     type: 'integer',
     label: 'Unpaid online booking hold',
     description:
-      'How long an online booking keeps its car while the customer pays the deposit by MoMo or bank. A payment waiting to be verified keeps the car until staff decide.',
+      'How long an online booking keeps its car while the customer pays by MoMo or bank. A payment waiting to be verified keeps the car until staff decide.',
     default: 24,
     min: 1,
     max: 72,

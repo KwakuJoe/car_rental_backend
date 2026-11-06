@@ -8,6 +8,7 @@ import Branch from '#models/branch'
 import Category from '#models/category'
 import Car from '#models/car'
 import Customer from '#models/customer'
+import CustomerIdentity from '#models/customer_identity'
 import RatePlan from '#models/rate_plan'
 import VehicleDocument from '#models/vehicle_document'
 import File from '#models/file'
@@ -85,6 +86,85 @@ async function setup() {
 
 test.group('check-out', (group) => {
   group.each.setup(() => testUtils.db().withGlobalTransaction())
+
+  test('documents can be verified from the check-out screen, by staff allowed to', async ({
+    client,
+    assert,
+  }) => {
+    const { car, customer, owner } = await setup()
+    const created = await client
+      .post('/api/v1/admin/bookings')
+      .json({
+        customerId: customer.id,
+        carId: car.id,
+        pickupAt: '2030-03-04T09:00',
+        returnAt: '2030-03-07T09:00',
+        driveType: 'self_drive',
+        source: 'phone',
+        confirm: true,
+      })
+      .loginAs(owner)
+    created.assertStatus(201)
+    const url = `/api/v1/admin/bookings/${json(created).data.id}/check-out`
+    for (const [type, number] of [
+      ['ghana_card', 'GHA-123456789-0'],
+      ['drivers_licence', 'DL-123456'],
+    ]) {
+      await CustomerIdentity.create({ customerId: customer.id, type, number, status: 'pending' })
+    }
+    const verified = (data: any) =>
+      data.requirements.find((item: any) => item.code === 'verified').ok
+
+    const screen = json(await client.get(url).loginAs(owner)).data
+    assert.equal(screen.customerId, customer.id)
+    assert.isTrue(screen.canVerifyDocuments)
+    assert.deepEqual(
+      screen.documents.map((document: any) => [document.type, document.number, document.status]),
+      [
+        ['ghana_card', 'GHA-123456789-0', 'pending'],
+        ['drivers_licence', 'DL-123456', 'pending'],
+      ]
+    )
+    assert.isFalse(verified(screen))
+
+    // Handover staff without the document permissions: masked, no verifying
+    const role = await Role.create({ name: 'Desk', slug: 'desk' })
+    const desk = await User.create({
+      email: 'desk@wynk.test',
+      password: 'Password123!',
+      roleId: role.id,
+      permissionsOverride: { 'handover.checkout': true },
+    })
+    const limited = json(await client.get(url).loginAs(desk)).data
+    assert.isFalse(limited.canVerifyDocuments)
+    assert.notEqual(limited.documents[0].number, 'GHA-123456789-0')
+    const refused = await client
+      .post(`/api/v1/admin/customers/${customer.id}/identities/${screen.documents[0].id}/verify`)
+      .loginAs(desk)
+    refused.assertStatus(403)
+
+    // Both verified: the requirement passes on the next load of the screen
+    for (const document of screen.documents) {
+      const done = await client
+        .post(`/api/v1/admin/customers/${customer.id}/identities/${document.id}/verify`)
+        .loginAs(owner)
+      done.assertStatus(200)
+    }
+    const after = json(await client.get(url).loginAs(owner)).data
+    assert.isTrue(verified(after))
+    assert.equal(after.documents[0].status, 'verified')
+
+    // Spotted a fake after verifying: rejecting takes the pass away again
+    const rejected = await client
+      .post(`/api/v1/admin/customers/${customer.id}/identities/${screen.documents[0].id}/reject`)
+      .json({ reason: 'The card does not match the customer' })
+      .loginAs(owner)
+    rejected.assertStatus(200)
+    const final = json(await client.get(url).loginAs(owner)).data
+    assert.isFalse(verified(final))
+    assert.equal(final.documents[0].status, 'rejected')
+    assert.equal(final.documents[0].rejectionReason, 'The card does not match the customer')
+  })
 
   test('requirements, damage, signature: the car goes on rent', async ({ client, assert }) => {
     const { car, customer, owner } = await setup()

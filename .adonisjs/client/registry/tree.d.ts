@@ -12,6 +12,7 @@ export interface ApiDefinition {
       site: typeof routes['public.public.site']
       cars: typeof routes['public.public.cars']
       car: typeof routes['public.public.car']
+      availability: typeof routes['public.public.availability']
       quote: typeof routes['public.public.quote']
       book: typeof routes['public.public.book']
       lookup: typeof routes['public.public.lookup']
@@ -312,6 +313,11 @@ export interface ApiDefinition {
       index: typeof routes['admin.closure_dates.index']
       store: typeof routes['admin.closure_dates.store']
       destroy: typeof routes['admin.closure_dates.destroy']
+    }
+    messages: {
+      index: typeof routes['admin.messages.index']
+      show: typeof routes['admin.messages.show']
+      retry: typeof routes['admin.messages.retry']
     }
     alertRecipients: {
       index: typeof routes['admin.alert_recipients.index']

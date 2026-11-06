@@ -30,6 +30,12 @@ const routes = {
     tokens: [[0,"api"],[0,"v1"],[0,"public"],[0,"cars"],[1,"id"]],
     types: placeholder as Registry['public.public.car']['types'],
   },
+  'public.public.availability': {
+    methods: ["GET","HEAD"],
+    pattern: '/api/v1/public/cars/:id/availability',
+    tokens: [[0,"api"],[0,"v1"],[0,"public"],[0,"cars"],[1,"id"],[0,"availability"]],
+    types: placeholder as Registry['public.public.availability']['types'],
+  },
   'public.public.quote': {
     methods: ["POST"],
     pattern: '/api/v1/public/quotes',
@@ -1265,6 +1271,24 @@ const routes = {
     pattern: '/api/v1/admin/branches/:branchId/closure-dates/:id',
     tokens: [[0,"api"],[0,"v1"],[0,"admin"],[0,"branches"],[1,"branchId"],[0,"closure-dates"],[1,"id"]],
     types: placeholder as Registry['admin.closure_dates.destroy']['types'],
+  },
+  'admin.messages.index': {
+    methods: ["GET","HEAD"],
+    pattern: '/api/v1/admin/messages',
+    tokens: [[0,"api"],[0,"v1"],[0,"admin"],[0,"messages"]],
+    types: placeholder as Registry['admin.messages.index']['types'],
+  },
+  'admin.messages.show': {
+    methods: ["GET","HEAD"],
+    pattern: '/api/v1/admin/messages/:id',
+    tokens: [[0,"api"],[0,"v1"],[0,"admin"],[0,"messages"],[1,"id"]],
+    types: placeholder as Registry['admin.messages.show']['types'],
+  },
+  'admin.messages.retry': {
+    methods: ["POST"],
+    pattern: '/api/v1/admin/messages/:id/retry',
+    tokens: [[0,"api"],[0,"v1"],[0,"admin"],[0,"messages"],[1,"id"],[0,"retry"]],
+    types: placeholder as Registry['admin.messages.retry']['types'],
   },
   'admin.alert_recipients.index': {
     methods: ["GET","HEAD"],

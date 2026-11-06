@@ -6,9 +6,11 @@ import Booking from '#models/booking'
 import Branch from '#models/branch'
 import Business from '#models/business'
 import Car from '#models/car'
+import CarAllocation from '#models/car_allocation'
 import Category from '#models/category'
 import ClosureDate from '#models/closure_date'
 import Customer from '#models/customer'
+import CustomerIdentity, { GHANA_CARD_PATTERN } from '#models/customer_identity'
 import DeliveryZone from '#models/delivery_zone'
 import Extra from '#models/extra'
 import File from '#models/file'
@@ -30,7 +32,7 @@ import NotificationService from '#services/notification_service'
 import PaymentService, { normaliseRef } from '#services/payments/payment_service'
 import PricingService, { type Quote, QuoteError } from '#services/pricing/pricing_service'
 import SettingsService from '#services/settings/settings_service'
-import { normalizePhone } from '#helpers/phone'
+import { normalizeDocumentNumber, normalizePhone } from '#helpers/phone'
 import { formatMoney } from '#helpers/money'
 
 export type DriveType = 'self_drive' | 'chauffeur'
@@ -45,16 +47,23 @@ export type PublicTrip = {
   extras?: { extraId: string; quantity: number }[]
   /** undefined = the default plan, null = none */
   protectionPlanId?: string | null
-  deliveryZoneId?: string | null
   collectionZoneId?: string | null
 }
 
 export type PublicBookingInput = PublicTrip & {
-  deliveryAddress?: string | null
+  deliveryAddress: string
+  deliveryLatitude?: number | null
+  deliveryLongitude?: number | null
   collectionAddress?: string | null
   destination?: string | null
-  paymentPlan: 'deposit' | 'full'
-  customer: { fullName: string; phone: string; email?: string | null; dateOfBirth: DateTime }
+  customer: {
+    fullName: string
+    phone: string
+    email?: string | null
+    ghanaCardNumber: string
+    licenceNumber?: string | null
+    licenceExpiresOn?: DateTime | null
+  }
 }
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex')
@@ -86,6 +95,7 @@ export default class PublicBookingService {
         .where('active', true)
         .where('available_online', true)
         .orderBy('sort_order'),
+      // Collection zones only: online delivery is free, to the customer's address
       DeliveryZone.query()
         .where('active', true)
         .where('available_online', true)
@@ -104,16 +114,13 @@ export default class PublicBookingService {
             .orderBy('date', 'asc'),
         ])
       : [[], []]
-    const [onlineBookings, holdHours, leadHours, minAge, feeType, feePercent, feeAmount] =
-      await Promise.all([
-        SettingsService.get('booking.online_bookings_enabled'),
-        SettingsService.get('booking.online_hold_hours'),
-        SettingsService.get('booking.min_lead_hours'),
-        SettingsService.get('booking.min_driver_age'),
-        SettingsService.get('payment.reservation_fee_type'),
-        SettingsService.get('payment.reservation_fee_percent'),
-        SettingsService.get('payment.reservation_fee_amount'),
-      ])
+    const [onlineBookings, holdHours, leadHours, minAge, fleetView] = await Promise.all([
+      SettingsService.get('booking.online_bookings_enabled'),
+      SettingsService.get('booking.online_hold_hours'),
+      SettingsService.get('booking.min_lead_hours'),
+      SettingsService.get('booking.min_driver_age'),
+      SettingsService.get('booking.website_fleet_view'),
+    ])
     return {
       business: {
         name: business.tradingName || business.name,
@@ -151,10 +158,10 @@ export default class PublicBookingService {
         holdHours,
         leadHours,
         minDriverAge: minAge,
-        reservationFee:
-          feeType === 'fixed'
-            ? { type: 'fixed' as const, amount: feeAmount }
-            : { type: 'percent' as const, percent: feePercent },
+        /** "Our fleet": 'categories' (grouped) or 'cars' (one list) */
+        fleetView,
+        // Online bookings are paid in full: no reservation fee
+        reservationFee: null,
       },
       categories: categories.map((category) => ({
         id: category.id,
@@ -183,7 +190,6 @@ export default class PublicBookingService {
         id: zone.id,
         name: zone.name,
         description: zone.description,
-        deliveryAmount: zone.deliveryAmount,
         collectionAmount: zone.collectionAmount,
       })),
       terms: terms ? { version: terms.version, body: terms.body } : null,
@@ -235,7 +241,6 @@ export default class PublicBookingService {
         SettingsService.get('booking.min_rental_days'),
         SettingsService.get('booking.return_grace_minutes'),
         SettingsService.get('booking.after_hours_fee'),
-        SettingsService.get('payment.allow_pay_at_pickup'),
       ]),
     ])
     const [
@@ -251,7 +256,6 @@ export default class PublicBookingService {
       minRentalDays,
       returnGraceMinutes,
       afterHoursFee,
-      payAtPickup,
     ] = settings
     const carsIn = new Map(counts.map((row: any) => [row.category_id, Number(row.total)]))
     // The newest plan in effect per category and drive type (they come newest first)
@@ -282,7 +286,7 @@ export default class PublicBookingService {
           image: category.image,
           description: category.description,
           carsCount: carsIn.get(category.id) ?? 0,
-          securityDeposit: category.defaultDepositAmount,
+          securityDeposit: 0, // none on online bookings
           selfDrive:
             self && category.selfDriveAllowed
               ? {
@@ -347,7 +351,7 @@ export default class PublicBookingService {
         minRentalDays,
         returnGraceMinutes,
         afterHoursFee,
-        payAtPickup,
+        payAtPickup: false, // online bookings are paid in full up front
       },
     }
   }
@@ -401,8 +405,9 @@ export default class PublicBookingService {
       rentalDays: quote.rentalDays,
       perDay: Math.round(rental / Math.max(1, quote.rentalDays)),
       total: quote.total,
-      deposit: quote.deposit,
-      reservationFee: quote.reservationFee,
+      // Online: paid in full up front, no security deposit (as BookingService saves it)
+      deposit: 0,
+      reservationFee: quote.total,
     }
   }
 
@@ -522,6 +527,69 @@ export default class PublicBookingService {
   }
 
   /**
+   * When one online car is taken, for the website's date picker: merged busy
+   * ranges (bookings, holds, blocks, maintenance - with the turnaround
+   * buffer) and the local days that are busy from start to end. Times only,
+   * never who booked. Null when the car isn't listed online.
+   */
+  static async availability(carId: string, fromDate?: string, toDate?: string) {
+    const car = await Car.query()
+      .where('id', carId)
+      .where('is_listed_online', true)
+      .where('status', 'active')
+      .whereNull('archived_at')
+      .first()
+    if (!car) return null
+    const zone = await this.zone()
+    const today = DateTime.now().setZone(zone).startOf('day')
+    const from = fromDate ? DateTime.fromISO(fromDate, { zone }) : today
+    const to = toDate ? DateTime.fromISO(toDate, { zone }) : from.plus({ days: 90 })
+    if (!from.isValid || !to.isValid) throw new BookingError('from', 'Choose valid dates.')
+    if (from < today) throw new BookingError('from', 'Start from today or later.')
+    if (to < from) throw new BookingError('to', 'The end must be after the start.')
+    if (to.diff(from, 'days').days > 180) {
+      throw new BookingError('to', 'Ask for at most 180 days at a time.')
+    }
+    const windowEnd = to.plus({ days: 1 }) // `to` is a whole day
+
+    const allocations = await CarAllocation.query()
+      .where('car_id', car.id)
+      .where('active', true)
+      .whereRaw('tstzrange(starts_at, ends_at_with_buffer) && tstzrange(?, ?)', [
+        from.toSQL({ includeOffset: true })!,
+        windowEnd.toSQL({ includeOffset: true })!,
+      ])
+      .orderBy('starts_at', 'asc')
+    const busy: { from: DateTime; to: DateTime }[] = []
+    for (const allocation of allocations) {
+      const last = busy.at(-1)
+      if (last && allocation.startsAt <= last.to) {
+        if (allocation.endsAtWithBuffer > last.to) last.to = allocation.endsAtWithBuffer
+      } else {
+        busy.push({ from: allocation.startsAt, to: allocation.endsAtWithBuffer })
+      }
+    }
+
+    const unavailableDays: string[] = []
+    for (let day = from; day < windowEnd; day = day.plus({ days: 1 })) {
+      const end = day.plus({ days: 1 })
+      if (busy.some((range) => range.from <= day && range.to >= end)) {
+        unavailableDays.push(day.toISODate()!)
+      }
+    }
+    return {
+      timezone: zone,
+      from: from.toISODate()!,
+      to: to.toISODate()!,
+      busy: busy.map((range) => ({
+        from: range.from.setZone(zone).toISO()!,
+        to: range.to.setZone(zone).toISO()!,
+      })),
+      unavailableDays,
+    }
+  }
+
+  /**
    * A price for the website. Only what's offered online can be chosen;
    * "unavailable" comes back as a warning, so the page can say so.
    */
@@ -538,7 +606,6 @@ export default class PublicBookingService {
         driverNightsAway: trip.driveType === 'chauffeur' ? (trip.driverNightsAway ?? 0) : 0,
         extras: trip.extras ?? [],
         protectionPlanId: trip.protectionPlanId,
-        deliveryZoneId: trip.deliveryZoneId ?? null,
         collectionZoneId: trip.collectionZoneId ?? null,
       })
       return this.quoteToJson(quote)
@@ -579,18 +646,18 @@ export default class PublicBookingService {
         .first()
       if (!plan) throw new BookingError('protectionPlanId', 'Choose another protection plan.')
     }
-    for (const [field, id] of [
-      ['deliveryZoneId', trip.deliveryZoneId],
-      ['collectionZoneId', trip.collectionZoneId],
-    ] as const) {
-      if (!id) continue
+    if (trip.collectionZoneId) {
       const found = await DeliveryZone.query()
-        .where('id', id)
+        .where('id', trip.collectionZoneId)
         .where('active', true)
         .where('available_online', true)
         .first()
-      if (!found)
-        throw new BookingError(field, 'We don’t deliver there online - choose another place.')
+      if (!found) {
+        throw new BookingError(
+          'collectionZoneId',
+          'We don’t collect from there online - choose another place.'
+        )
+      }
     }
   }
 
@@ -609,8 +676,33 @@ export default class PublicBookingService {
     await this.assertOfferedOnline(input)
     const phone = normalizePhone(input.customer.phone)
     if (!phone) throw new BookingError('phone', 'Enter a valid phone number.')
+    const ghanaCard = normalizeDocumentNumber('ghana_card', input.customer.ghanaCardNumber)
+    if (!GHANA_CARD_PATTERN.test(ghanaCard)) {
+      throw new BookingError(
+        'ghanaCardNumber',
+        'Enter your Ghana Card number, like GHA-123456789-0.'
+      )
+    }
+    if (input.driveType === 'self_drive' && !input.customer.licenceNumber) {
+      throw new BookingError('licenceNumber', 'Enter your driving licence number.')
+    }
+    if (input.driveType === 'self_drive' && !input.customer.licenceExpiresOn) {
+      throw new BookingError('licenceExpiresOn', 'Enter the date your licence expires.')
+    }
+    // A Ghana Card already on someone else's account: staff sort it out (stops a new phone dodging the blacklist)
+    const cardOwner = await CustomerIdentity.query()
+      .where('type', 'ghana_card')
+      .where('number', ghanaCard)
+      .whereHas('customer', (owner) => owner.whereNot('phone', phone))
+      .first()
+    if (cardOwner) {
+      throw new BookingError(
+        'ghanaCardNumber',
+        'This Ghana Card is on another account. Please call or WhatsApp us to book.'
+      )
+    }
 
-    const customer = await this.customerFor(ctx, phone, input.customer)
+    const customer = await this.customerFor(ctx, phone, { ...input.customer, ghanaCard })
     const waiting = await Booking.query()
       .where('customer_id', customer.id)
       .where('source', 'website')
@@ -638,8 +730,8 @@ export default class PublicBookingService {
         destination: input.destination ?? null,
         extras: input.extras ?? [],
         protectionPlanId: input.protectionPlanId,
-        deliveryZoneId: input.deliveryZoneId ?? null,
-        deliveryAddress: input.deliveryZoneId ? (input.deliveryAddress ?? null) : null,
+        deliveryZoneId: null,
+        deliveryAddress: input.deliveryAddress,
         collectionZoneId: input.collectionZoneId ?? null,
         collectionAddress: input.collectionZoneId ? (input.collectionAddress ?? null) : null,
       },
@@ -648,18 +740,18 @@ export default class PublicBookingService {
         online: true,
         publicTokenHash: sha256(token),
         publicTokenEncrypted: encryption.encrypt(token),
-        paymentPlan: input.paymentPlan,
+        deliveryLatitude: input.deliveryLatitude ?? null,
+        deliveryLongitude: input.deliveryLongitude ?? null,
       }
     )
 
     await NotificationService.sendToPermission('bookings.view', {
       type: 'booking.online',
       title: `New online booking ${booking.reference}`,
-      body: `${customer.fullName} - waiting for the ${input.paymentPlan === 'full' ? 'full payment' : 'deposit'}.`,
+      body: `${customer.fullName} - waiting for the full payment.`,
       link: `/dashboard/bookings/${booking.id}`,
     })
-    const owedNow =
-      input.paymentPlan === 'full' ? booking.totalAmount : (booking.reservationFeeAmount ?? 0)
+    const owedNow = booking.totalAmount
     await BookingMessages.received(booking, token, owedNow)
     const about = await StaffAlerts.describe(booking)
     await StaffAlerts.send('online_booking', {
@@ -671,7 +763,7 @@ export default class PublicBookingService {
         eyebrow: { text: 'New online booking' },
         heading: `${about.customer} booked the ${about.car}`,
         paragraphs: [
-          `They're paying ${input.paymentPlan === 'full' ? 'in full' : 'the deposit'} by MoMo or bank transfer. The car is held${about.hold ? ` until ${about.hold}` : ''}.`,
+          `They're paying in full by MoMo or bank transfer. The car is held${about.hold ? ` until ${about.hold}` : ''}.`,
         ],
         amount: { label: 'Expected now', value: formatMoney(owedNow) },
         details: { rows: about.rows },
@@ -686,46 +778,79 @@ export default class PublicBookingService {
   private static async customerFor(
     ctx: HttpContext,
     phone: string,
-    details: PublicBookingInput['customer']
+    details: PublicBookingInput['customer'] & { ghanaCard: string }
   ) {
-    const existing = await Customer.query().where('phone', phone).whereNull('archived_at').first()
-    if (existing) {
-      // Never overwrite what staff recorded from a website form
-      existing.merge({
-        email: existing.email ?? details.email?.toLowerCase() ?? null,
-        dateOfBirth: existing.dateOfBirth ?? details.dateOfBirth,
-      })
-      await existing.save()
-      return existing
-    }
-    const branch = await Branch.query().where('is_main', true).firstOrFail()
     return db.transaction(async (trx) => {
-      const created = await Customer.create(
-        {
-          branchId: branch.id,
-          type: 'individual',
-          fullName: details.fullName,
-          phone,
-          email: details.email?.toLowerCase() ?? null,
-          dateOfBirth: details.dateOfBirth,
-          source: 'website',
-          verificationStatus: 'unverified',
-        },
-        { client: trx }
-      )
-      await CustomerStatusService.refresh(created, trx)
-      await AuditService.record(
-        ctx,
-        {
-          action: 'customer.created',
-          actorType: 'customer',
-          actorLabel: created.fullName,
-          subject: { type: 'customer', id: created.id, label: created.fullName },
-          metadata: { via: 'website' },
-        },
-        trx
-      )
-      return created
+      let customer = await Customer.query({ client: trx })
+        .where('phone', phone)
+        .whereNull('archived_at')
+        .first()
+      if (customer) {
+        // Never overwrite what staff recorded from a website form
+        customer.merge({ email: customer.email ?? details.email?.toLowerCase() ?? null })
+        await customer.useTransaction(trx).save()
+      } else {
+        const branch = await Branch.query({ client: trx }).where('is_main', true).firstOrFail()
+        customer = await Customer.create(
+          {
+            branchId: branch.id,
+            type: 'individual',
+            fullName: details.fullName,
+            phone,
+            email: details.email?.toLowerCase() ?? null,
+            source: 'website',
+            verificationStatus: 'unverified',
+          },
+          { client: trx }
+        )
+        await AuditService.record(
+          ctx,
+          {
+            action: 'customer.created',
+            actorType: 'customer',
+            actorLabel: customer.fullName,
+            subject: { type: 'customer', id: customer.id, label: customer.fullName },
+            metadata: { via: 'website' },
+          },
+          trx
+        )
+      }
+      // The numbers they typed, for staff to check at handover (no photos online)
+      const documents = [
+        { type: 'ghana_card' as const, number: details.ghanaCard, expiresOn: null, country: 'GH' },
+        ...(details.licenceNumber
+          ? [
+              {
+                type: 'drivers_licence' as const,
+                number: normalizeDocumentNumber('drivers_licence', details.licenceNumber),
+                expiresOn: details.licenceExpiresOn ?? null,
+                country: null,
+              },
+            ]
+          : []),
+      ]
+      for (const document of documents) {
+        const onFile = await CustomerIdentity.query({ client: trx })
+          .where('customer_id', customer.id)
+          .where('type', document.type)
+          .where('number', document.number)
+          .first()
+        if (onFile) continue
+        await CustomerIdentity.create(
+          {
+            customerId: customer.id,
+            type: document.type,
+            number: document.number,
+            issuingCountry: document.country,
+            expiresOn: document.expiresOn,
+            status: 'pending',
+          },
+          { client: trx }
+        )
+      }
+      // A new number may match the blacklist
+      await CustomerStatusService.refresh(customer, trx)
+      return customer
     })
   }
 
@@ -779,8 +904,14 @@ export default class PublicBookingService {
         transmission: booking.car.transmission,
         seats: booking.car.seats,
       },
-      delivery: booking.deliveryZone
-        ? { zone: booking.deliveryZone.name, address: booking.deliveryAddress }
+      delivery: booking.deliveryAddress
+        ? {
+            zone: booking.deliveryZone?.name ?? null,
+            address: booking.deliveryAddress,
+            latitude: booking.deliveryLatitude === null ? null : Number(booking.deliveryLatitude),
+            longitude:
+              booking.deliveryLongitude === null ? null : Number(booking.deliveryLongitude),
+          }
         : null,
       collection: booking.collectionZone
         ? { zone: booking.collectionZone.name, address: booking.collectionAddress }

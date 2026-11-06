@@ -49,6 +49,10 @@ export function bookingToJson(booking: Booking, options: { graceMinutes?: number
     categoryId: booking.categoryId,
     deliveryZoneId: booking.deliveryZoneId,
     deliveryAddress: booking.deliveryAddress,
+    // The website customer's map pin (decimals come back from Postgres as strings)
+    deliveryLatitude: booking.deliveryLatitude === null ? null : Number(booking.deliveryLatitude),
+    deliveryLongitude:
+      booking.deliveryLongitude === null ? null : Number(booking.deliveryLongitude),
     collectionZoneId: booking.collectionZoneId,
     collectionAddress: booking.collectionAddress,
     outOfTown: booking.outOfTown,

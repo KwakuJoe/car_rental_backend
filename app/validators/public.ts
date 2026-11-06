@@ -27,7 +27,6 @@ const tripFields = () => ({
     .maxLength(20)
     .optional(),
   protectionPlanId: vine.string().maxLength(26).nullable().optional(),
-  deliveryZoneId: vine.string().maxLength(26).nullable().optional(),
   collectionZoneId: vine.string().maxLength(26).nullable().optional(),
 })
 
@@ -49,20 +48,40 @@ export const publicCarValidator = vine.create({
   driveType: driveType().optional(),
 })
 
+/** GET /public/cars/:id/availability - a window of local dates (default: the next 90 days) */
+export const publicAvailabilityValidator = vine.create({
+  from: vine
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  to: vine
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+})
+
 export const publicQuoteValidator = vine.create(tripFields())
 
 export const publicBookingValidator = vine.create({
   ...tripFields(),
-  deliveryAddress: vine.string().trim().maxLength(255).nullable().optional(),
+  // Every online booking is delivered (free): where to bring the car
+  deliveryAddress: vine.string().trim().minLength(5).maxLength(255),
+  deliveryLatitude: vine.number().min(-90).max(90).nullable().optional(),
+  deliveryLongitude: vine.number().min(-180).max(180).nullable().optional(),
   collectionAddress: vine.string().trim().maxLength(255).nullable().optional(),
   destination: vine.string().trim().maxLength(255).nullable().optional(),
-  paymentPlan: vine.enum(['deposit', 'full'] as const),
   acceptTerms: vine.accepted(),
   customer: vine.object({
     fullName: vine.string().trim().minLength(2).maxLength(120),
     phone: vine.string().trim().maxLength(20),
     email: vine.string().trim().email().maxLength(254).nullable().optional(),
-    dateOfBirth: vine.date({ formats: ['YYYY-MM-DD'] }),
+    ghanaCardNumber: vine.string().trim().maxLength(20),
+    // Needed for self-drive (checked in the service); a chauffeur trip can leave it out
+    licenceNumber: vine.string().trim().minLength(3).maxLength(30).nullable().optional(),
+    licenceExpiresOn: vine
+      .date({ formats: ['YYYY-MM-DD'] })
+      .nullable()
+      .optional(),
   }),
   // Honeypot: hidden on the form, so only a bot fills it in
   website: vine.string().maxLength(0).optional(),

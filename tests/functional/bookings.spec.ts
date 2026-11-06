@@ -207,6 +207,57 @@ test.group('bookings', (group) => {
     )
   })
 
+  test('new customer from the booking screen, booked via an agent referral', async ({
+    client,
+    assert,
+  }) => {
+    const { car, owner } = await setup()
+    // Exactly what the quick form sends: nothing else is needed
+    const created = await client
+      .post('/api/v1/admin/customers')
+      .json({ fullName: 'Abena Quick', phone: '0244556677', email: null })
+      .loginAs(owner)
+    created.assertStatus(201)
+    const customer = json(created).data
+    assert.equal(customer.phone, '+233244556677')
+
+    // Same phone again: the form's message, and the live check finds the customer
+    const again = await client
+      .post('/api/v1/admin/customers')
+      .json({ fullName: 'Someone Else', phone: '024 455 6677', email: null })
+      .loginAs(owner)
+    again.assertStatus(422)
+    assert.include(json(again).message, 'already belongs to Abena Quick')
+    const duplicates = json(
+      await client
+        .get('/api/v1/admin/customers/duplicates')
+        .qs({ phone: '0244556677' })
+        .loginAs(owner)
+    ).data
+    assert.deepEqual(
+      duplicates.customers.map((match: any) => [match.id, match.fullName]),
+      [[customer.id, 'Abena Quick']]
+    )
+    assert.isNull(duplicates.blacklist.severity)
+
+    const url = '/api/v1/admin/bookings'
+    const made = await client
+      .post(url)
+      .json(booking(customer.id, car.id, { source: 'agent_referral' }))
+      .loginAs(owner)
+    made.assertStatus(201)
+    assert.equal(json(made).data.source, 'agent_referral')
+    const listed = await client.get(url).qs({ source: 'agent_referral' }).loginAs(owner)
+    assert.lengthOf(json(listed).data, 1)
+
+    // The website's own source stays out of what staff can pick
+    const website = await client
+      .post(url)
+      .json(booking(customer.id, car.id, { source: 'website' }))
+      .loginAs(owner)
+    website.assertStatus(422)
+  })
+
   test('blacklist, under-age driver and big discounts need a manager', async ({
     client,
     assert,

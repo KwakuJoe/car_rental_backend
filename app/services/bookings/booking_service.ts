@@ -37,7 +37,9 @@ export type CreateOptions = {
   publicTokenHash?: string
   /** The secret itself, encrypted with APP_KEY (for links in later messages) */
   publicTokenEncrypted?: string
-  paymentPlan?: 'deposit' | 'full'
+  /** The map pin the customer dropped for the delivery */
+  deliveryLatitude?: number | null
+  deliveryLongitude?: number | null
 }
 export type BookingWarning = { code: string; message: string }
 
@@ -282,6 +284,8 @@ export default class BookingService {
             returnAt,
             deliveryZoneId: payload.deliveryZoneId ?? null,
             deliveryAddress: payload.deliveryAddress ?? null,
+            deliveryLatitude: options.deliveryLatitude?.toString() ?? null,
+            deliveryLongitude: options.deliveryLongitude?.toString() ?? null,
             collectionZoneId: payload.collectionZoneId ?? null,
             collectionAddress: payload.collectionAddress ?? null,
             outOfTown: payload.driveType === 'chauffeur' && !!payload.outOfTown,
@@ -295,8 +299,9 @@ export default class BookingService {
             discountReason: discountAmount > 0 ? payload.discountReason! : null,
             taxAmount: quote.taxTotal,
             totalAmount: quote.total,
-            depositAmount: quote.deposit,
-            reservationFeeAmount: quote.reservationFee,
+            // Online bookings are paid in full up front, with no security deposit
+            depositAmount: online ? 0 : quote.deposit,
+            reservationFeeAmount: online ? quote.total : quote.reservationFee,
             paidAmount: 0,
             balanceAmount: quote.total,
             overrideReason: overrides.length ? payload.overrideReason! : null,
@@ -307,7 +312,7 @@ export default class BookingService {
             createdBy: user?.id ?? null,
             publicTokenHash: options.publicTokenHash ?? null,
             publicTokenEncrypted: options.publicTokenEncrypted ?? null,
-            paymentPlan: online ? (options.paymentPlan ?? 'deposit') : null,
+            paymentPlan: online ? 'full' : null,
           },
           { client: trx }
         )

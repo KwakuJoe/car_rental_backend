@@ -9,6 +9,7 @@ import PublicBookingService from '#services/public/public_booking_service'
 import { normalizePhone } from '#helpers/phone'
 import {
   publicBookingValidator,
+  publicAvailabilityValidator,
   publicCarValidator,
   publicCarsValidator,
   publicLookupValidator,
@@ -96,6 +97,17 @@ export default class PublicController {
     return response.ok({ message: 'Car', data: result.value })
   }
 
+  /** When the car is taken, so the date picker can skip those days. */
+  async availability({ params, request, response }: HttpContext) {
+    const { from, to } = await request.validateUsing(publicAvailabilityValidator)
+    const result = await attempt(response, () =>
+      PublicBookingService.availability(params.id, from, to)
+    )
+    if (!result.ok) return result.reply
+    if (!result.value) return response.notFound({ message: 'This car isn’t available online.' })
+    return response.ok({ message: 'Availability', data: result.value })
+  }
+
   async quote({ request, response }: HttpContext) {
     const payload = await request.validateUsing(publicQuoteValidator)
     const result = await attempt(response, async () => {
@@ -117,7 +129,7 @@ export default class PublicController {
     if (!result.ok) return result.reply
     const { booking, token } = result.value
     return response.created({
-      message: 'Booking made - pay the deposit to confirm it',
+      message: 'Booking made - pay in full to confirm it',
       data: { reference: booking.reference, token },
     })
   }
