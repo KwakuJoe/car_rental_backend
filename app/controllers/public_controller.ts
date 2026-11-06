@@ -1,4 +1,5 @@
 import type { HttpContext } from '@adonisjs/core/http'
+import logger from '@adonisjs/core/services/logger'
 import { DateTime } from 'luxon'
 import Booking from '#models/booking'
 import Business from '#models/business'
@@ -152,12 +153,19 @@ export default class PublicController {
         errors: upload.errors,
       })
     }
-    const file = await FileService.upload(upload, {
-      purpose: 'receipt_proof',
-      attachableType: 'booking',
-      attachableId: booking.id,
-    })
-    return response.created({ message: 'Screenshot uploaded', data: { id: file.id } })
+    try {
+      const file = await FileService.upload(upload, {
+        purpose: 'receipt_proof',
+        attachableType: 'booking',
+        attachableId: booking.id,
+      })
+      return response.created({ message: 'Screenshot uploaded', data: { id: file.id } })
+    } catch (error) {
+      logger.error({ err: (error as Error).message }, 'Payment screenshot upload failed')
+      return response.serviceUnavailable({
+        message: 'We couldn’t upload the screenshot. You can still send your transaction ID.',
+      })
+    }
   }
 
   /**

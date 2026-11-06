@@ -1,6 +1,7 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 import db from '@adonisjs/lucid/services/db'
+import logger from '@adonisjs/core/services/logger'
 import type { Infer } from '@vinejs/vine/types'
 import { DateTime } from 'luxon'
 import Booking, { type BookingSource, type BookingStatus } from '#models/booking'
@@ -81,6 +82,25 @@ const BLOCKING_WARNINGS: Record<string, string> = {
 const label = (booking: Booking) => booking.reference
 
 export default class BookingService {
+  /** Throws when this quote warning stops a booking. */
+  static refuseIfBlocking(warning: BookingWarning, online: boolean) {
+    if (warning.code === 'unavailable') {
+      throw new BookingError(
+        'carId',
+        'This car is not available for these dates.',
+        409,
+        'E_CAR_UNAVAILABLE'
+      )
+    }
+    if (warning.code === 'lead_time') {
+      // Staff may book at short notice; the website keeps to the notice period
+      if (online) throw new BookingError('pickupAt', warning.message)
+      return
+    }
+    const field = BLOCKING_WARNINGS[warning.code]
+    if (field) throw new BookingError(field, warning.message)
+  }
+
   /**
    * Staff booking (M3.5): price through the quote engine (never a second
    * calculation), check the customer and driver, then save the booking, its
@@ -162,28 +182,15 @@ export default class BookingService {
         deliveryZoneId: payload.deliveryZoneId,
         collectionZoneId: payload.collectionZoneId,
         discountAmount,
+        online,
       })
     } catch (error) {
       if (error instanceof QuoteError) throw new BookingError(error.field, error.message)
       throw error
     }
     for (const warning of quote.warnings) {
-      if (warning.code === 'unavailable') {
-        throw new BookingError(
-          'carId',
-          'This car is not available for these dates.',
-          409,
-          'E_CAR_UNAVAILABLE'
-        )
-      }
-      if (warning.code === 'lead_time') {
-        // Staff may book at short notice; the website keeps to the notice period
-        if (online) throw new BookingError('pickupAt', warning.message)
-        continue
-      }
-      const field = BLOCKING_WARNINGS[warning.code]
-      if (field) throw new BookingError(field, warning.message)
-      warnings.push(warning)
+      this.refuseIfBlocking(warning, online)
+      if (warning.code !== 'lead_time') warnings.push(warning)
     }
 
     const rental = quote.lines.find((line) => line.type === 'rental')!.amount
@@ -301,7 +308,7 @@ export default class BookingService {
             totalAmount: quote.total,
             // Online bookings are paid in full up front, with no security deposit
             depositAmount: online ? 0 : quote.deposit,
-            reservationFeeAmount: online ? quote.total : quote.reservationFee,
+            reservationFeeAmount: quote.reservationFee,
             paidAmount: 0,
             balanceAmount: quote.total,
             overrideReason: overrides.length ? payload.overrideReason! : null,
@@ -537,6 +544,8 @@ export default class BookingService {
       .where('status', 'pending')
       .whereNotNull('hold_expires_at')
       .where('hold_expires_at', '<', now.toSQL()!)
+      // Money already taken: staff decide, never expired as "unpaid"
+      .where('paid_amount', 0)
       // A MoMo/bank payment waiting to be checked keeps the car until staff decide
       .whereNotExists((query) =>
         query
@@ -565,6 +574,32 @@ export default class BookingService {
       await this.alertEnded(booking, 'expired')
     }
     return due.length
+  }
+
+  /**
+   * The car isn't back, so it can't be sold: keep it busy for another day (check-in frees it).
+   * shortcut: when the next booking starts within that day the car stays as booked and only
+   * the alert goes out, until overdue cars can be moved onto other bookings automatically.
+   */
+  private static async holdOverdueCar(booking: Booking, now: DateTime) {
+    const until = now.plus({ hours: 24 }).toISO()!
+    try {
+      await db.transaction((trx) =>
+        CarAllocation.query({ client: trx })
+          .where('booking_id', booking.id)
+          .where('active', true)
+          .update({
+            ends_at: until,
+            ends_at_with_buffer: db.raw('?::timestamptz + make_interval(mins => buffer_minutes)', [
+              until,
+            ]),
+            updated_at: new Date(),
+          })
+      )
+    } catch (error) {
+      if ((error as { code?: string })?.code !== '23P01') throw error
+      logger.warn({ bookingId: booking.id }, 'Overdue car clashes with its next booking')
+    }
   }
 
   /** Staff alert: a booking ended without a rental (expired hold, cancelled, no-show). */
@@ -656,6 +691,7 @@ export default class BookingService {
       .where('return_at', '<', now.minus({ minutes: grace }).toSQL()!)
     let alerted = 0
     for (const booking of late) {
+      await this.holdOverdueCar(booking, now)
       const about = await StaffAlerts.describe(booking)
       alerted += await StaffAlerts.send('return_overdue', {
         bookingId: booking.id,

@@ -152,12 +152,16 @@ export default class PaymentService {
     })
     await booking.save()
 
-    if (
-      booking.status === 'pending' &&
-      summary.paid > 0 &&
-      summary.paid >= summary.reservationFee
-    ) {
-      await BookingService.confirmWithin(ctx, booking, userId, trx, 'Reservation fee received')
+    const paidInFull = booking.paymentPlan === 'full'
+    const toConfirm = paidInFull ? summary.total : summary.reservationFee
+    if (booking.status === 'pending' && summary.paid > 0 && summary.paid >= toConfirm) {
+      await BookingService.confirmWithin(
+        ctx,
+        booking,
+        userId,
+        trx,
+        paidInFull ? 'Paid in full' : 'Reservation fee received'
+      )
     }
     await this.closeIfSettled(ctx, booking, trx)
     return summary

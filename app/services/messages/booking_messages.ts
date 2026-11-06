@@ -415,7 +415,7 @@ export default class BookingMessages {
       const url = this.link(booking)!
       const owed =
         booking.paymentPlan === 'full'
-          ? booking.totalAmount
+          ? booking.balanceAmount
           : (booking.reservationFeeAmount ?? booking.totalAmount)
       await this.send(
         booking,

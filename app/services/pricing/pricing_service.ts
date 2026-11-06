@@ -35,6 +35,8 @@ export type QuoteInput = {
   collectionZoneId?: string | null
   /** Off the rental (pesewas), taxed like rental. Limits are the booking's job. */
   discountAmount?: number
+  /** The website: the pickup is a free delivery, during opening hours only */
+  online?: boolean
   /** Re-pricing an existing booking: its own hold isn't a clash */
   excludeBookingId?: string
   /**
@@ -376,6 +378,20 @@ export class PricingService {
     ) => {
       const outside = this.outsideHours(at, hours, closures)
       const verb = kind === 'pickup' ? 'Pickup' : 'Return'
+      if (input.online && kind === 'pickup') {
+        if (outside === 'closed_day') {
+          warnings.push({
+            code: 'pickup_closure',
+            message: 'We don’t deliver on days we’re closed. Choose another day.',
+          })
+        } else if (outside) {
+          warnings.push({
+            code: 'pickup_after_hours',
+            message: 'We deliver during opening hours. Choose another time.',
+          })
+        }
+        return
+      }
       if (zoneId) {
         const deliveryZone = await DeliveryZone.find(zoneId)
         if (!deliveryZone || !deliveryZone.active) {

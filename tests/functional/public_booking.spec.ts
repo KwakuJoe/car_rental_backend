@@ -1,6 +1,9 @@
 import { test } from '@japa/runner'
 import testUtils from '@adonisjs/core/services/test_utils'
 import { DateTime } from 'luxon'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import BlacklistEntry from '#models/blacklist_entry'
 import Booking from '#models/booking'
 import Branch from '#models/branch'
@@ -11,6 +14,7 @@ import Customer from '#models/customer'
 import CustomerIdentity from '#models/customer_identity'
 import Extra from '#models/extra'
 import Notification from '#models/notification'
+import OpeningHour from '#models/opening_hour'
 import OutboundMessage from '#models/outbound_message'
 import AlertRecipient from '#models/alert_recipient'
 import Payment from '#models/payment'
@@ -19,6 +23,8 @@ import RatePlan from '#models/rate_plan'
 import Role from '#models/role'
 import User from '#models/user'
 import BookingService from '#services/bookings/booking_service'
+import CancellationService from '#services/bookings/cancellation_service'
+import { FileService } from '#services/file_service'
 import Reminders from '#services/messages/reminders'
 import SettingsService from '#services/settings/settings_service'
 
@@ -156,7 +162,6 @@ test.group('public website', (group) => {
     assert.lengthOf(pricing.categories, 1)
     const economy = pricing.categories[0]
     assert.equal(economy.carsCount, 1)
-    assert.equal(economy.securityDeposit, 0) // none online
     assert.equal(economy.selfDrive.daily, 40_000)
     assert.equal(economy.selfDrive.weekly, 245_000)
     assert.isNull(economy.chauffeur)
@@ -217,7 +222,6 @@ test.group('public website', (group) => {
     assert.closeTo(holdHours, 24, 0.1)
     // Paid in full, no security deposit; delivered to the address and pin they gave
     assert.equal(saved.depositAmount, 0)
-    assert.equal(saved.reservationFeeAmount, saved.totalAmount)
     assert.equal(saved.paymentPlan, 'full')
     assert.equal(saved.deliveryAddress, '12 Oxford Street, Osu, Accra')
     assert.equal(Number(saved.deliveryLatitude), 5.5571)
@@ -256,7 +260,7 @@ test.group('public website', (group) => {
       .post(`/api/v1/public/bookings/${token}/payments`)
       .json({ method: 'momo', transactionRef: '5512 3456 78', payerName: 'Esi M' })
     paid.assertStatus(201)
-    assert.equal(json(paid).data.pendingAmount, saved.reservationFeeAmount)
+    assert.equal(json(paid).data.pendingAmount, saved.totalAmount)
     const payment = await Payment.findByOrFail('booking_id', saved.id)
     assert.equal(payment.status, 'pending_verification')
     assert.isNull(payment.recordedBy)
@@ -323,7 +327,7 @@ test.group('public website', (group) => {
     made.assertStatus(201)
     await known.refresh()
     assert.equal(known.fullName, 'Kofi Known')
-    assert.equal(known.email, 'esi@example.com') // gap filled
+    assert.isNull(known.email) // a phone number proves nothing: staff add it
     const page = json(await client.get(`/api/v1/public/bookings/${json(made).data.token}`)).data
     assert.equal(page.owedNow, page.total) // paying in full
 
@@ -453,6 +457,183 @@ test.group('public website', (group) => {
       .get(`/api/v1/public/cars/${listed.id}/availability`)
       .qs({ from: '2020-01-01', to: '2020-01-10' })
     past.assertStatus(422)
+  })
+
+  test('paid in full: part payments wait, a late cancellation keeps only the fee, no deposit later', async ({
+    client,
+    assert,
+  }) => {
+    const { listed, owner } = await setup()
+    const made = await client.post('/api/v1/public/bookings').json(booking(listed.id))
+    made.assertStatus(201)
+    const saved = await Booking.findByOrFail('reference', json(made).data.reference)
+    const fee = saved.reservationFeeAmount!
+    assert.isAbove(fee, 0)
+    assert.isBelow(fee, saved.totalAmount)
+
+    // 48 hours before pickup: the fee is kept, not the whole price
+    const policy = await CancellationService.evaluate(saved, {
+      now: saved.pickupAt.minus({ hours: 48 }),
+    })
+    assert.equal(policy.tier, 'fee_only')
+    assert.equal(policy.feeAmount, fee)
+
+    // Part paid at the desk (more than the fee): not confirmed, and never expired as unpaid
+    const pay = async (amount: number) => {
+      const paid = await client
+        .post(`/api/v1/admin/bookings/${saved.id}/payments`)
+        .json({ type: 'rental', method: 'cash', amount })
+        .loginAs(owner)
+      paid.assertStatus(201)
+    }
+    await pay(fee + 100)
+    await saved.refresh()
+    assert.equal(saved.status, 'pending')
+    await BookingService.expireHolds(DateTime.now().plus({ days: 2 }))
+    await saved.refresh()
+    assert.equal(saved.status, 'pending')
+
+    await pay(saved.balanceAmount)
+    await saved.refresh()
+    assert.equal(saved.status, 'confirmed')
+
+    // New dates: a new price, still no security deposit
+    const changed = await client
+      .post(`/api/v1/admin/bookings/${saved.id}/modifications`)
+      .json({ type: 'change_dates', pickupAt: '2030-03-11T09:00', returnAt: '2030-03-15T09:00' })
+      .loginAs(owner)
+    changed.assertStatus(200)
+    await saved.refresh()
+    assert.isAbove(saved.balanceAmount, 0)
+    assert.equal(saved.depositAmount, 0)
+  })
+
+  test('ID at booking: passport or Ghana Card, a typed card locks nobody out, licence must last', async ({
+    client,
+    assert,
+  }) => {
+    const { listed } = await setup()
+    const branch = await Branch.query().firstOrFail()
+    const customerOf = (phone: string, extra: Record<string, unknown>) => ({
+      customer: { ...booking(listed.id, phone).customer, ...extra },
+    })
+    const book = (phone: string, extra: Record<string, unknown>) =>
+      client.post('/api/v1/public/bookings').json(booking(listed.id, phone, extra))
+
+    const neither = await book('0245550001', customerOf('0245550001', { ghanaCardNumber: null }))
+    neither.assertStatus(422)
+    assert.equal(json(neither).errors[0].field, 'ghanaCardNumber')
+
+    const expired = await book(
+      '0245550002',
+      customerOf('0245550002', { licenceExpiresOn: '2030-03-06' }) // returns on the 7th
+    )
+    expired.assertStatus(422)
+    assert.equal(json(expired).errors[0].field, 'licenceExpiresOn')
+
+    const passport = await book(
+      '0245550003',
+      customerOf('0245550003', { ghanaCardNumber: null, passportNumber: 'g1234567' })
+    )
+    passport.assertStatus(201)
+    const saved = await Booking.findByOrFail('reference', json(passport).data.reference)
+    const documents = await CustomerIdentity.query().where('customer_id', saved.customerId)
+    assert.includeDeepMembers(
+      documents.map((document) => [document.type, document.number]),
+      [['passport', 'G1234567']]
+    )
+
+    // Someone only typed this card on their account: the real owner can still book
+    const typed = await Customer.create({
+      branchId: branch.id,
+      fullName: 'Typed It',
+      phone: '+233245550099',
+      verificationStatus: 'unverified',
+    })
+    await CustomerIdentity.create({
+      customerId: typed.id,
+      type: 'ghana_card',
+      number: ghanaCard('0245550004'),
+      status: 'pending',
+    })
+    const owner = await book('0245550004', {
+      pickupAt: '2030-05-06T09:00',
+      returnAt: '2030-05-08T09:00',
+    })
+    owner.assertStatus(201)
+  })
+
+  test('refused bookings leave nothing behind; deliveries keep to opening hours', async ({
+    client,
+    assert,
+  }) => {
+    const { listed } = await setup()
+    const branch = await Branch.query().firstOrFail()
+    for (let weekday = 0; weekday <= 6; weekday++) {
+      await OpeningHour.create({
+        branchId: branch.id,
+        weekday,
+        isClosed: weekday === 0,
+        opensAt: weekday === 0 ? null : '08:00',
+        closesAt: weekday === 0 ? null : '18:00',
+      })
+    }
+    const refused = async (extra: Record<string, unknown>, message: string) => {
+      const response = await client
+        .post('/api/v1/public/bookings')
+        .json(booking(listed.id, '0245550011', extra))
+      response.assertStatus(422)
+      assert.include(json(response).message, message)
+    }
+    await refused(
+      { pickupAt: '2030-03-04T20:00', returnAt: '2030-03-07T09:00' }, // Monday evening
+      'We deliver during opening hours'
+    )
+    await refused(
+      { pickupAt: '2030-03-03T10:00', returnAt: '2030-03-07T09:00' }, // Sunday
+      'We don’t deliver on days we’re closed'
+    )
+    const soon = DateTime.now().setZone('Africa/Accra').plus({ hours: 1 })
+    const short = await client.post('/api/v1/public/bookings').json(
+      booking(listed.id, '0245550011', {
+        pickupAt: soon.toFormat("yyyy-LL-dd'T'HH:mm"),
+        returnAt: soon.plus({ days: 2 }).toFormat("yyyy-LL-dd'T'HH:mm"),
+      })
+    )
+    short.assertStatus(422)
+
+    assert.isNull(await Customer.findBy('phone', '+233245550011'))
+    assert.isNull(await CustomerIdentity.findBy('number', ghanaCard('0245550011')))
+  })
+
+  test('a screenshot that can’t be uploaded gets a clear answer, not a crash', async ({
+    client,
+    assert,
+  }) => {
+    const { listed } = await setup()
+    const made = await client.post('/api/v1/public/bookings').json(booking(listed.id))
+    made.assertStatus(201)
+    const screenshot = path.join(os.tmpdir(), 'wynk-proof-test.png')
+    fs.writeFileSync(
+      screenshot,
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/AAAMBAQAY3Y2wAAAAAElFTkSuQmCC',
+        'base64'
+      )
+    )
+    FileService.setMockUploader(async () => {
+      throw new Error('Invalid Signature')
+    })
+    try {
+      const response = await client
+        .post(`/api/v1/public/bookings/${json(made).data.token}/proof`)
+        .file('file', screenshot, { filename: 'proof.png', contentType: 'image/png' })
+      response.assertStatus(503)
+      assert.include(json(response).message, 'transaction ID')
+    } finally {
+      FileService.setMockUploader(null)
+      fs.unlinkSync(screenshot)
+    }
   })
 
   test('staff alerts go to the alert list, by the channels each person chose', async ({

@@ -38,6 +38,35 @@ async function setup() {
 test.group('admin/users - owner protection', (group) => {
   group.each.setup(() => testUtils.db().withGlobalTransaction())
 
+  test('a manager cannot give themselves, or others, permissions beyond their own', async ({
+    client,
+    assert,
+  }) => {
+    const { owner, manager, desk, deskRole } = await setup()
+    const put = async (
+      id: string,
+      body: Record<string, unknown>,
+      status: number,
+      actor = manager
+    ) => {
+      const response = await client.put(`/api/v1/admin/users/${id}`).json(body).loginAs(actor)
+      response.assertStatus(status)
+    }
+
+    await put(manager.id, { permissionsOverride: { 'roles.manage': true } }, 403)
+    await put(manager.id, { roleId: deskRole.id }, 403)
+    await manager.refresh()
+    assert.isNotOk(manager.permissionsOverride)
+
+    await put(desk.id, { permissionsOverride: { 'roles.manage': true } }, 403)
+    // What they hold themselves, or taking a permission away, is fine
+    await put(desk.id, { permissionsOverride: { 'users.manage': true } }, 200)
+    await put(desk.id, { permissionsOverride: { 'fleet.view': false } }, 200)
+    // Saving someone with a grant already on them doesn't count as a new grant
+    await put(desk.id, { permissionsOverride: { 'roles.manage': true } }, 200, owner)
+    await put(desk.id, { permissionsOverride: { 'roles.manage': true } }, 200)
+  })
+
   test('a manager cannot reset, edit, or create owner accounts', async ({ client, assert }) => {
     const { owner, manager, ownerRole } = await setup()
 

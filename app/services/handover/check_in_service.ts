@@ -408,20 +408,22 @@ export default class CheckInService {
         await car.save()
       }
 
-      // Back early: free the car (after cleaning) and the driver from now
+      // Back before the car's busy time ends (early, or held on while overdue): free it after cleaning
+      await CarAllocation.query({ client: trx })
+        .where('booking_id', booking.id)
+        .where('active', true)
+        .where('ends_at', '>', now.toISO()!)
+        // Never before the hold's start (a range can't end before it begins)
+        .update({
+          ends_at: db.raw('GREATEST(starts_at, ?::timestamptz)', [now.toISO()!]),
+          ends_at_with_buffer: db.raw(
+            'GREATEST(starts_at, ?::timestamptz) + make_interval(mins => ?)',
+            [now.toISO()!, buffer]
+          ),
+          updated_at: new Date(),
+        })
+      // Back early: the driver is free from now
       if (now < booking.returnAt) {
-        await CarAllocation.query({ client: trx })
-          .where('booking_id', booking.id)
-          .where('active', true)
-          // Never before the hold's start (a range can't end before it begins)
-          .update({
-            ends_at: db.raw('GREATEST(starts_at, ?::timestamptz)', [now.toISO()!]),
-            ends_at_with_buffer: db.raw(
-              'GREATEST(starts_at, ?::timestamptz) + make_interval(mins => ?)',
-              [now.toISO()!, buffer]
-            ),
-            updated_at: new Date(),
-          })
         await DriverAllocation.query({ client: trx })
           .where('booking_id', booking.id)
           .where('active', true)

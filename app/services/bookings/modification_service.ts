@@ -285,7 +285,8 @@ export default class ModificationService {
           booking.subtotalAmount = plan.quote.subtotal + booking.discountAmount
           booking.taxAmount = plan.quote.taxTotal
           booking.totalAmount = plan.quote.total
-          booking.depositAmount = plan.quote.deposit
+          // Website bookings have no security deposit, whatever the new quote says
+          if (booking.source !== 'website') booking.depositAmount = plan.quote.deposit
           // Extras re-priced for the new length
           const extras = await BookingExtra.query({ client: trx }).where('booking_id', booking.id)
           const rows = await BookingService.extraRows(

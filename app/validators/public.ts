@@ -75,7 +75,9 @@ export const publicBookingValidator = vine.create({
     fullName: vine.string().trim().minLength(2).maxLength(120),
     phone: vine.string().trim().maxLength(20),
     email: vine.string().trim().email().maxLength(254).nullable().optional(),
-    ghanaCardNumber: vine.string().trim().maxLength(20),
+    // One of the two (checked in the service)
+    ghanaCardNumber: vine.string().trim().maxLength(20).nullable().optional(),
+    passportNumber: vine.string().trim().minLength(5).maxLength(20).nullable().optional(),
     // Needed for self-drive (checked in the service); a chauffeur trip can leave it out
     licenceNumber: vine.string().trim().minLength(3).maxLength(30).nullable().optional(),
     licenceExpiresOn: vine
@@ -92,7 +94,6 @@ export const publicPaymentValidator = vine.create({
   method: vine.enum(['momo', 'bank_transfer'] as const),
   transactionRef: vine.string().trim().minLength(3).maxLength(80),
   payerName: vine.string().trim().maxLength(120).nullable().optional(),
-  amount: vine.number().withoutDecimals().min(1).max(100_000_000).nullable().optional(),
   proofFileId: vine.string().maxLength(26).nullable().optional(),
 })
 

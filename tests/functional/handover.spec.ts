@@ -17,6 +17,8 @@ import ChecklistItem from '#models/checklist_item'
 import TermsVersion from '#models/terms_version'
 import Fee from '#models/fee'
 import Booking from '#models/booking'
+import CarAllocation from '#models/car_allocation'
+import BookingService from '#services/bookings/booking_service'
 import HandoverPdfService from '#services/handover/handover_pdf_service'
 
 const json = (response: { body(): unknown }) => response.body() as Record<string, any>
@@ -415,6 +417,56 @@ async function checkedOut(client: any, ctx: Awaited<ReturnType<typeof setup>>) {
 
 test.group('check-in', (group) => {
   group.each.setup(() => testUtils.db().withGlobalTransaction())
+
+  test('an overdue car stays busy until it is back', async ({ client, assert }) => {
+    const ctx = await setup()
+    const { id } = await checkedOut(client, ctx)
+    const booking = await Booking.findOrFail(id)
+    const allocation = await CarAllocation.findByOrFail('booking_id', id)
+    const now = booking.returnAt.plus({ hours: 3 })
+
+    await BookingService.alertOverdueReturns(now)
+    await allocation.refresh()
+    assert.equal(allocation.endsAt.toMillis(), now.plus({ hours: 24 }).toMillis())
+    assert.equal(
+      allocation.endsAtWithBuffer.toMillis(),
+      now.plus({ hours: 24, minutes: allocation.bufferMinutes }).toMillis()
+    )
+
+    // The car is back: free again
+    const url = `/api/v1/admin/bookings/${id}/check-in`
+    await client.put(url).json({ odometerKm: 1600, fuelLevel: 8 }).loginAs(ctx.owner)
+    const back = await client.post(`${url}/complete`).json({ charges: [] }).loginAs(ctx.owner)
+    back.assertStatus(200)
+    await allocation.refresh()
+    assert.isBelow(allocation.endsAt.toMillis(), booking.returnAt.toMillis())
+  })
+
+  test('an overdue car with a booking right after it: nothing moves, nothing breaks', async ({
+    client,
+    assert,
+  }) => {
+    const ctx = await setup()
+    const second = await checkedOut(client, ctx)
+    const next = await client
+      .post('/api/v1/admin/bookings')
+      .json({
+        customerId: ctx.customer.id,
+        carId: ctx.car.id,
+        pickupAt: '2030-03-08T09:00',
+        returnAt: '2030-03-09T09:00',
+        driveType: 'self_drive',
+        source: 'phone',
+      })
+      .loginAs(ctx.owner)
+    next.assertStatus(201)
+    const held = await CarAllocation.findByOrFail('booking_id', second.id)
+    const endsAt = held.endsAt.toMillis()
+    const overdue = await Booking.findOrFail(second.id)
+    await BookingService.alertOverdueReturns(overdue.returnAt.plus({ hours: 3 }))
+    await held.refresh()
+    assert.equal(held.endsAt.toMillis(), endsAt)
+  })
 
   test('compare with check-out, propose charges, waive with a reason, car returned', async ({
     client,

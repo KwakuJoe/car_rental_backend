@@ -60,7 +60,8 @@ export type PublicBookingInput = PublicTrip & {
     fullName: string
     phone: string
     email?: string | null
-    ghanaCardNumber: string
+    ghanaCardNumber?: string | null
+    passportNumber?: string | null
     licenceNumber?: string | null
     licenceExpiresOn?: DateTime | null
   }
@@ -160,8 +161,6 @@ export default class PublicBookingService {
         minDriverAge: minAge,
         /** "Our fleet": 'categories' (grouped) or 'cars' (one list) */
         fleetView,
-        // Online bookings are paid in full: no reservation fee
-        reservationFee: null,
       },
       categories: categories.map((category) => ({
         id: category.id,
@@ -286,7 +285,6 @@ export default class PublicBookingService {
           image: category.image,
           description: category.description,
           carsCount: carsIn.get(category.id) ?? 0,
-          securityDeposit: 0, // none on online bookings
           selfDrive:
             self && category.selfDriveAllowed
               ? {
@@ -351,7 +349,6 @@ export default class PublicBookingService {
         minRentalDays,
         returnGraceMinutes,
         afterHoursFee,
-        payAtPickup: false, // online bookings are paid in full up front
       },
     }
   }
@@ -405,9 +402,6 @@ export default class PublicBookingService {
       rentalDays: quote.rentalDays,
       perDay: Math.round(rental / Math.max(1, quote.rentalDays)),
       total: quote.total,
-      // Online: paid in full up front, no security deposit (as BookingService saves it)
-      deposit: 0,
-      reservationFee: quote.total,
     }
   }
 
@@ -484,6 +478,7 @@ export default class PublicBookingService {
             pickupAt: filters.pickupAt!,
             returnAt: filters.returnAt!,
             driveType: filters.driveType,
+            online: true,
           })
           rows.push({ ...this.carToJson(car), price: this.priceToJson(quote), fromPerDay: null })
         } catch (error) {
@@ -607,6 +602,7 @@ export default class PublicBookingService {
         extras: trip.extras ?? [],
         protectionPlanId: trip.protectionPlanId,
         collectionZoneId: trip.collectionZoneId ?? null,
+        online: true,
       })
       return this.quoteToJson(quote)
     } catch (error) {
@@ -673,11 +669,15 @@ export default class PublicBookingService {
     if (!(await SettingsService.get('booking.online_bookings_enabled'))) {
       throw new BookingError('carId', 'Online booking is paused. Please call or WhatsApp us.')
     }
-    await this.assertOfferedOnline(input)
     const phone = normalizePhone(input.customer.phone)
     if (!phone) throw new BookingError('phone', 'Enter a valid phone number.')
-    const ghanaCard = normalizeDocumentNumber('ghana_card', input.customer.ghanaCardNumber)
-    if (!GHANA_CARD_PATTERN.test(ghanaCard)) {
+    const { ghanaCardNumber, passportNumber } = input.customer
+    if (!ghanaCardNumber === !passportNumber) {
+      throw new BookingError('ghanaCardNumber', 'Enter your Ghana Card or your passport number.')
+    }
+    const idType = passportNumber ? ('passport' as const) : ('ghana_card' as const)
+    const idNumber = normalizeDocumentNumber(idType, (passportNumber ?? ghanaCardNumber)!)
+    if (idType === 'ghana_card' && !GHANA_CARD_PATTERN.test(idNumber)) {
       throw new BookingError(
         'ghanaCardNumber',
         'Enter your Ghana Card number, like GHA-123456789-0.'
@@ -689,24 +689,32 @@ export default class PublicBookingService {
     if (input.driveType === 'self_drive' && !input.customer.licenceExpiresOn) {
       throw new BookingError('licenceExpiresOn', 'Enter the date your licence expires.')
     }
-    // A Ghana Card already on someone else's account: staff sort it out (stops a new phone dodging the blacklist)
-    const cardOwner = await CustomerIdentity.query()
-      .where('type', 'ghana_card')
-      .where('number', ghanaCard)
-      .whereHas('customer', (owner) => owner.whereNot('phone', phone))
-      .first()
-    if (cardOwner) {
+    if (
+      input.driveType === 'self_drive' &&
+      input.customer.licenceExpiresOn!.toISODate()! < input.returnAt.slice(0, 10)
+    ) {
       throw new BookingError(
-        'ghanaCardNumber',
-        'This Ghana Card is on another account. Please call or WhatsApp us to book.'
+        'licenceExpiresOn',
+        'Your licence expires before the return date. Please call or WhatsApp us.'
       )
     }
-
-    const customer = await this.customerFor(ctx, phone, { ...input.customer, ghanaCard })
+    // Only a verified document: a typed one proves nothing, and would lock the real owner out
+    const idOwner = await CustomerIdentity.query()
+      .where('type', idType)
+      .where('number', idNumber)
+      .where('status', 'verified')
+      .whereHas('customer', (owner) => owner.whereNot('phone', phone))
+      .first()
+    if (idOwner) {
+      throw new BookingError(
+        idType === 'passport' ? 'passportNumber' : 'ghanaCardNumber',
+        `This ${idType === 'passport' ? 'passport' : 'Ghana Card'} is on another account. Please call or WhatsApp us to book.`
+      )
+    }
     const waiting = await Booking.query()
-      .where('customer_id', customer.id)
       .where('source', 'website')
       .where('status', 'pending')
+      .whereHas('customer', (customer) => customer.where('phone', phone))
       .first()
     if (waiting) {
       throw new BookingError(
@@ -715,6 +723,11 @@ export default class PublicBookingService {
       )
     }
 
+    // Everything that can refuse the booking comes first: a refusal must leave no personal data
+    const offered = await this.quote(input)
+    for (const warning of offered.warnings) BookingService.refuseIfBlocking(warning, true)
+
+    const customer = await this.customerFor(ctx, phone, { ...input.customer, idType, idNumber })
     const token = randomBytes(24).toString('base64url')
     const { booking } = await BookingService.create(
       ctx,
@@ -778,18 +791,18 @@ export default class PublicBookingService {
   private static async customerFor(
     ctx: HttpContext,
     phone: string,
-    details: PublicBookingInput['customer'] & { ghanaCard: string }
+    details: PublicBookingInput['customer'] & {
+      idType: 'ghana_card' | 'passport'
+      idNumber: string
+    }
   ) {
     return db.transaction(async (trx) => {
       let customer = await Customer.query({ client: trx })
         .where('phone', phone)
         .whereNull('archived_at')
         .first()
-      if (customer) {
-        // Never overwrite what staff recorded from a website form
-        customer.merge({ email: customer.email ?? details.email?.toLowerCase() ?? null })
-        await customer.useTransaction(trx).save()
-      } else {
+      // A phone number proves nothing: an existing customer's details stay as staff recorded them
+      if (!customer) {
         const branch = await Branch.query({ client: trx }).where('is_main', true).firstOrFail()
         customer = await Customer.create(
           {
@@ -817,7 +830,12 @@ export default class PublicBookingService {
       }
       // The numbers they typed, for staff to check at handover (no photos online)
       const documents = [
-        { type: 'ghana_card' as const, number: details.ghanaCard, expiresOn: null, country: 'GH' },
+        {
+          type: details.idType,
+          number: details.idNumber,
+          expiresOn: null,
+          country: details.idType === 'ghana_card' ? 'GH' : null,
+        },
         ...(details.licenceNumber
           ? [
               {
@@ -963,7 +981,6 @@ export default class PublicBookingService {
       method: 'momo' | 'bank_transfer'
       transactionRef: string
       payerName?: string | null
-      amount?: number | null
       proofFileId?: string | null
     }
   ) {
@@ -983,7 +1000,7 @@ export default class PublicBookingService {
     if (due <= 0) {
       throw new BookingError('amount', 'Nothing more is due - we’re checking your payment.')
     }
-    const amount = input.amount ?? Math.min(status.owedNow || due, due)
+    const amount = Math.min(status.owedNow || due, due)
     const payment = await PaymentService.submitByCustomer(ctx, booking.id, {
       method: input.method,
       amount,

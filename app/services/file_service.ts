@@ -1,3 +1,4 @@
+import app from '@adonisjs/core/services/app'
 import db from '@adonisjs/lucid/services/db'
 import { v2 as cloudinary, type UploadApiResponse } from 'cloudinary'
 import env from '#start/env'
@@ -368,7 +369,7 @@ export class FileService {
    * Delete a file from Cloudinary and the database.
    */
   static async delete(file: File, trx?: TransactionClientContract): Promise<void> {
-    if (!this.mockUploader && cloudName && apiSecret) {
+    if (!app.inTest && !this.mockUploader && cloudName && apiSecret) {
       const resourceType =
         (file.metadata?.resourceType as string) ??
         (file.mime.startsWith('image/') ? 'image' : 'raw')

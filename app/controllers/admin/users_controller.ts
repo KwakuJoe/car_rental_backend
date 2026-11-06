@@ -1,5 +1,6 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import db from '@adonisjs/lucid/services/db'
+import { isDeepStrictEqual } from 'node:util'
 import User from '#models/user'
 import Branch from '#models/branch'
 import Role from '#models/role'
@@ -13,6 +14,7 @@ import { generateTemporaryPassword } from '#services/temporary_password_service'
 import { signOutEverywhere } from '#services/staff_tokens_provider'
 import UserFilter from '#filters/user_filter'
 import AuditService from '#services/audit_service'
+import { userCan } from '#helpers/permissions'
 
 /**
  * Owner accounts (super-admin role) can only be managed by another
@@ -158,7 +160,24 @@ export default class UsersController {
     if (touchesOwner && !(await actorIsSuperAdmin(ctx))) {
       return response.forbidden(OWNER_ONLY)
     }
-    if (user.id === auth.getUserOrFail().id && isActive === false) {
+    // Otherwise users.manage alone could reach every permission there is
+    const actor = auth.getUserOrFail()
+    if (!(await actorIsSuperAdmin(ctx))) {
+      const changesOverride =
+        permissionsOverride !== undefined &&
+        !isDeepStrictEqual(permissionsOverride, user.permissionsOverride)
+      const changesRole = roleId !== undefined && roleId !== user.roleId
+      if (user.id === actor.id && (changesOverride || changesRole)) {
+        return response.forbidden({ message: 'You can’t change your own role or permissions' })
+      }
+      for (const [slug, granted] of Object.entries(permissionsOverride ?? {})) {
+        const isNew = granted && user.permissionsOverride?.[slug] !== true
+        if (isNew && !(await userCan(actor, slug))) {
+          return response.forbidden({ message: `You can’t grant ${slug}: you don’t have it` })
+        }
+      }
+    }
+    if (user.id === actor.id && isActive === false) {
       return response.badRequest({ message: 'You cannot deactivate your own account' })
     }
     const before = await auditSnapshot(user)
