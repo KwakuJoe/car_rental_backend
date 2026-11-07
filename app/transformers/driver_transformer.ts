@@ -3,7 +3,8 @@ import type Driver from '#models/driver'
 
 export function driverToJson(driver: Driver) {
   const today = DateTime.now().startOf('day')
-  const daysLeft = Math.floor(driver.licenceExpiresOn.diff(today, 'days').days)
+  const expires = driver.licenceExpiresOn
+  const daysLeft = expires ? Math.floor(expires.diff(today, 'days').days) : null
   return {
     id: driver.id,
     userId: driver.userId,
@@ -11,8 +12,8 @@ export function driverToJson(driver: Driver) {
     phone: driver.phone,
     licenceNo: driver.licenceNo,
     licenceClass: driver.licenceClass,
-    licenceExpiresOn: driver.licenceExpiresOn.toISODate(),
-    licenceExpired: daysLeft < 0,
+    licenceExpiresOn: expires?.toISODate() ?? null,
+    licenceExpired: daysLeft !== null && daysLeft < 0,
     licenceExpiresInDays: daysLeft,
     status: driver.status,
     dailyRateAmount: driver.dailyRateAmount,

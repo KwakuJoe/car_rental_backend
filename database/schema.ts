@@ -368,7 +368,7 @@ export class BranchSchema extends BaseModel {
 }
 
 export class BusinessSchema extends BaseModel {
-  static $columns = ['address', 'bankAccountName', 'bankAccountNumber', 'bankBranch', 'bankName', 'city', 'coverFileId', 'createdAt', 'currency', 'digitalAddress', 'documentPrefix', 'email', 'facebookUrl', 'id', 'instagramUrl', 'logoFileId', 'momoName', 'momoNetwork', 'momoNumber', 'name', 'partners', 'phone', 'region', 'tiktokUrl', 'timezone', 'tin', 'tradingName', 'updatedAt', 'vatNumber', 'vatRegistered', 'whatsappPhone', 'xUrl'] as const
+  static $columns = ['address', 'bankAccountName', 'bankAccountNumber', 'bankBranch', 'bankName', 'city', 'coverFileId', 'createdAt', 'currency', 'digitalAddress', 'documentPrefix', 'email', 'facebookUrl', 'id', 'instagramUrl', 'logoFileId', 'mapsUrl', 'momoName', 'momoNetwork', 'momoNumber', 'name', 'partners', 'phone', 'region', 'tiktokUrl', 'timezone', 'tin', 'tradingName', 'updatedAt', 'vatNumber', 'vatRegistered', 'whatsappPhone', 'xUrl'] as const
   $columns = BusinessSchema.$columns
   @column()
   declare address: string | null
@@ -402,6 +402,8 @@ export class BusinessSchema extends BaseModel {
   declare instagramUrl: string | null
   @column()
   declare logoFileId: string | null
+  @column()
+  declare mapsUrl: string | null
   @column()
   declare momoName: string | null
   @column()
@@ -853,9 +855,9 @@ export class DriverSchema extends BaseModel {
   @column()
   declare licenceClass: string | null
   @column.date()
-  declare licenceExpiresOn: DateTime
+  declare licenceExpiresOn: DateTime | null
   @column()
-  declare licenceNo: string
+  declare licenceNo: string | null
   @column()
   declare notes: string | null
   @column()

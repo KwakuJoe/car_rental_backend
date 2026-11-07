@@ -105,6 +105,20 @@ test.group('business profile', (group) => {
     withVat.assertStatus(200)
     assert.equal(json(withVat).data.vatNumber, 'V123')
 
+    const mapsUrl = 'https://maps.app.goo.gl/abc123'
+    const located = await client.put('/api/v1/admin/business').loginAs(owner).json({ mapsUrl })
+    assert.equal(json(located).data.mapsUrl, mapsUrl)
+    const badLink = await client
+      .put('/api/v1/admin/business')
+      .loginAs(owner)
+      .json({ mapsUrl: 'maps.google.com/x' })
+    badLink.assertStatus(422)
+    const cleared = await client
+      .put('/api/v1/admin/business')
+      .loginAs(owner)
+      .json({ mapsUrl: null })
+    assert.isNull(json(cleared).data.mapsUrl)
+
     const withoutVat = await client
       .put('/api/v1/admin/business')
       .loginAs(owner)

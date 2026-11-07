@@ -12,6 +12,7 @@ export default class BusinessTransformer extends BaseTransformer<Business> {
       'whatsappPhone',
       'address',
       'digitalAddress',
+      'mapsUrl',
       'city',
       'region',
       'tin',

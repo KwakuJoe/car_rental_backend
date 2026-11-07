@@ -38,7 +38,8 @@ export default class DriverService {
           `${driver.fullName} is ${driver.status.replace('_', ' ')}.`
         )
       }
-      if (driver.licenceExpiresOn < booking.returnAt.startOf('day')) {
+      // No licence on file is allowed (staff add it later); one that runs out first isn't
+      if (driver.licenceExpiresOn && driver.licenceExpiresOn < booking.returnAt.startOf('day')) {
         throw new BookingError(
           'driverId',
           `${driver.fullName}'s licence expires on ${driver.licenceExpiresOn.toFormat('d LLL yyyy')}, before the return.`
@@ -126,11 +127,13 @@ export default class DriverService {
     }
   }
 
-  /** Active drivers with a valid licence and no clash in [from, to). */
+  /** Active drivers whose licence lasts (or isn't on file yet) and no clash in [from, to). */
   static async available(from: DateTime, to: DateTime, excludeBookingId?: string) {
     return Driver.query()
       .where('status', 'active')
-      .where('licence_expires_on', '>=', to.toISODate()!)
+      .where((q) =>
+        q.whereNull('licence_expires_on').orWhere('licence_expires_on', '>=', to.toISODate()!)
+      )
       .whereNotExists((sub) => {
         sub
           .from('driver_allocations')

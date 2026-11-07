@@ -113,9 +113,13 @@ const driverFields = () => ({
   userId: vine.string().nullable().optional(),
   fullName: vine.string().trim().minLength(2).maxLength(150),
   phone: vine.string().trim().maxLength(20),
-  licenceNo: vine.string().trim().toUpperCase().minLength(3).maxLength(60),
+  // Optional (added later), but a number and its expiry come together - checked in the controller
+  licenceNo: vine.string().trim().toUpperCase().minLength(3).maxLength(60).nullable().optional(),
   licenceClass: vine.string().trim().toUpperCase().maxLength(20).nullable().optional(),
-  licenceExpiresOn: vine.date({ formats: ['YYYY-MM-DD'] }),
+  licenceExpiresOn: vine
+    .date({ formats: ['YYYY-MM-DD'] })
+    .nullable()
+    .optional(),
   status: vine.enum(DRIVER_STATUSES).optional(),
   dailyRateAmount: vine.number().withoutDecimals().min(0).max(100_000_00).optional(),
   notes: vine.string().trim().maxLength(2000).nullable().optional(),

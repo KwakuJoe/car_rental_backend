@@ -71,10 +71,17 @@ export default class DriversController {
     const payload = await request.validateUsing(driverValidator)
     const phone = normalizePhone(payload.phone)
     if (!phone) return fail(response, 'phone', 'Enter a valid phone number, e.g. 024 123 4567.')
+    if (!payload.licenceNo !== !payload.licenceExpiresOn) {
+      return payload.licenceNo
+        ? fail(response, 'licenceExpiresOn', 'Enter the date the licence expires.')
+        : fail(response, 'licenceNo', 'Enter the licence number.')
+    }
     const driver = await Driver.create({
       ...payload,
       phone,
+      licenceNo: payload.licenceNo ?? null,
       licenceClass: payload.licenceClass ?? null,
+      licenceExpiresOn: payload.licenceExpiresOn ?? null,
       userId: payload.userId ?? null,
       notes: payload.notes ?? null,
       status: payload.status ?? 'active',
@@ -94,11 +101,18 @@ export default class DriversController {
     const payload = await request.validateUsing(driverValidator)
     const phone = normalizePhone(payload.phone)
     if (!phone) return fail(response, 'phone', 'Enter a valid phone number, e.g. 024 123 4567.')
+    if (!payload.licenceNo !== !payload.licenceExpiresOn) {
+      return payload.licenceNo
+        ? fail(response, 'licenceExpiresOn', 'Enter the date the licence expires.')
+        : fail(response, 'licenceNo', 'Enter the licence number.')
+    }
     const before = AuditService.pick(driver, [...AUDITED])
     driver.merge({
       ...payload,
       phone,
+      licenceNo: payload.licenceNo ?? null,
       licenceClass: payload.licenceClass ?? null,
+      licenceExpiresOn: payload.licenceExpiresOn ?? null,
       userId: payload.userId ?? null,
       notes: payload.notes ?? null,
       status: payload.status ?? driver.status,

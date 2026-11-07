@@ -65,7 +65,7 @@ export function bookingToJson(booking: Booking, options: { graceMinutes?: number
       id: driver.id,
       fullName: driver.fullName,
       phone: driver.phone,
-      licenceExpiresOn: driver.licenceExpiresOn.toISODate(),
+      licenceExpiresOn: driver.licenceExpiresOn?.toISODate() ?? null,
     },
     modifications:
       modifications?.map((modification) => ({

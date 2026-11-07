@@ -249,7 +249,7 @@ export default class ModificationService {
     const returnAt = DateTime.fromISO(plan.after.returnAt)
     if (booking.driverId) {
       const driver = await Driver.findOrFail(booking.driverId)
-      if (driver.licenceExpiresOn < returnAt.startOf('day')) {
+      if (driver.licenceExpiresOn && driver.licenceExpiresOn < returnAt.startOf('day')) {
         throw new BookingError(
           'returnAt',
           `${driver.fullName}'s licence expires on ${driver.licenceExpiresOn.toFormat('d LLL yyyy')} - change the driver first.`

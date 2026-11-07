@@ -616,6 +616,44 @@ test.group('changes and drivers', (group) => {
       })
       .loginAs(owner)
     await expectStatus(assign(json(secondBooking).data.id, json(expiring).data.id), 422)
+
+    // No licence on file yet: can be added, listed as free and assigned
+    const half = await client
+      .post('/api/v1/admin/drivers')
+      .json({ fullName: 'Kwame Half', phone: '024 555 0004', licenceNo: 'DL-999' })
+      .loginAs(owner)
+    half.assertStatus(422)
+    assert.equal(json(half).errors[0].field, 'licenceExpiresOn')
+    const unlicensed = await client
+      .post('/api/v1/admin/drivers')
+      .json({
+        fullName: 'Kofi Later',
+        phone: '024 555 0003',
+        licenceNo: null,
+        licenceExpiresOn: null,
+      })
+      .loginAs(owner)
+    unlicensed.assertStatus(201)
+    const later = json(unlicensed).data
+    assert.isNull(later.licenceExpiresOn)
+    assert.isNull(later.licenceExpiresInDays)
+    assert.isFalse(later.licenceExpired)
+    const freeLater = await client
+      .get('/api/v1/admin/drivers')
+      .qs({ availableFrom: '2030-03-04T09:00', availableTo: '2030-03-07T09:00' })
+      .loginAs(owner)
+    assert.include(
+      json(freeLater).data.map((driver: { id: string }) => driver.id),
+      later.id
+    )
+    const assigned = await assign(json(first).data.id, later.id)
+    assigned.assertStatus(422) // the first booking was cancelled above
+    await expectStatus(assign(json(secondBooking).data.id, later.id), 200)
+    const shown = await client
+      .get(`/api/v1/admin/bookings/${json(secondBooking).data.id}`)
+      .loginAs(owner)
+    shown.assertStatus(200)
+    assert.isNull(json(shown).data.driver.licenceExpiresOn)
     // Self-drive bookings don't get drivers
     const selfDrive = await client
       .post('/api/v1/admin/bookings')

@@ -22,6 +22,7 @@ export const updateBusinessValidator = vine.create({
   whatsappPhone: phone().nullable().optional(),
   address: vine.string().trim().maxLength(255).nullable().optional(),
   digitalAddress: vine.string().trim().maxLength(20).nullable().optional(),
+  mapsUrl: socialUrl(),
   city: vine.string().trim().maxLength(80).nullable().optional(),
   region: vine.string().trim().maxLength(80).nullable().optional(),
   tin: vine.string().trim().maxLength(20).nullable().optional(),

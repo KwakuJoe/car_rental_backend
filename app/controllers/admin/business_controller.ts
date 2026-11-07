@@ -15,6 +15,7 @@ const AUDITED_FIELDS = [
   'whatsappPhone',
   'address',
   'digitalAddress',
+  'mapsUrl',
   'city',
   'region',
   'tin',
