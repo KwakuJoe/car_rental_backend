@@ -30,6 +30,7 @@ export const controllers = {
     Incidents: () => import('#controllers/admin/incidents_controller'),
     Invoices: () => import('#controllers/admin/invoices_controller'),
     Lookups: () => import('#controllers/admin/lookups_controller'),
+    Mailbox: () => import('#controllers/admin/mailbox_controller'),
     Maintenance: () => import('#controllers/admin/maintenance_controller'),
     Messages: () => import('#controllers/admin/messages_controller'),
     Notifications: () => import('#controllers/admin/notifications_controller'),

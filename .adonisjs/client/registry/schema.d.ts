@@ -2854,4 +2854,56 @@ export interface Registry {
       rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/admin/alert_recipients_controller').default['test']>>>
     }
   }
+  'admin.mailbox.index': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/admin/mailbox'
+    types: {
+      body: {}
+      paramsTuple: []
+      params: {}
+      query: ExtractQueryForGet<InferInput<(typeof import('#validators/mailbox').mailboxListValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/admin/mailbox_controller').default['index']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/admin/mailbox_controller').default['index']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/admin/mailbox_controller').default['index']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
+  'admin.mailbox.show': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/admin/mailbox/:uid'
+    types: {
+      body: {}
+      paramsTuple: [ParamValue]
+      params: { uid: ParamValue }
+      query: {}
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/admin/mailbox_controller').default['show']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/admin/mailbox_controller').default['show']>>>
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/admin/mailbox_controller').default['show']>>>
+    }
+  }
+  'admin.mailbox.attachment': {
+    methods: ["GET","HEAD"]
+    pattern: '/api/v1/admin/mailbox/:uid/attachments/:index'
+    types: {
+      body: {}
+      paramsTuple: [ParamValue, ParamValue]
+      params: { uid: ParamValue; index: ParamValue }
+      query: {}
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/admin/mailbox_controller').default['attachment']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/admin/mailbox_controller').default['attachment']>>>
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/admin/mailbox_controller').default['attachment']>>>
+    }
+  }
+  'admin.mailbox.reply': {
+    methods: ["POST"]
+    pattern: '/api/v1/admin/mailbox/:uid/reply'
+    types: {
+      body: ExtractBody<InferInput<(typeof import('#validators/mailbox').mailboxReplyValidator)>>
+      paramsTuple: [ParamValue]
+      params: { uid: ParamValue }
+      query: ExtractQuery<InferInput<(typeof import('#validators/mailbox').mailboxReplyValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/admin/mailbox_controller').default['reply']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/admin/mailbox_controller').default['reply']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/admin/mailbox_controller').default['reply']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
 }

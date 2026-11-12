@@ -1320,6 +1320,30 @@ const routes = {
     tokens: [[0,"api"],[0,"v1"],[0,"admin"],[0,"alert-recipients"],[1,"id"],[0,"test"]],
     types: placeholder as Registry['admin.alert_recipients.test']['types'],
   },
+  'admin.mailbox.index': {
+    methods: ["GET","HEAD"],
+    pattern: '/api/v1/admin/mailbox',
+    tokens: [[0,"api"],[0,"v1"],[0,"admin"],[0,"mailbox"]],
+    types: placeholder as Registry['admin.mailbox.index']['types'],
+  },
+  'admin.mailbox.show': {
+    methods: ["GET","HEAD"],
+    pattern: '/api/v1/admin/mailbox/:uid',
+    tokens: [[0,"api"],[0,"v1"],[0,"admin"],[0,"mailbox"],[1,"uid"]],
+    types: placeholder as Registry['admin.mailbox.show']['types'],
+  },
+  'admin.mailbox.attachment': {
+    methods: ["GET","HEAD"],
+    pattern: '/api/v1/admin/mailbox/:uid/attachments/:index',
+    tokens: [[0,"api"],[0,"v1"],[0,"admin"],[0,"mailbox"],[1,"uid"],[0,"attachments"],[1,"index"]],
+    types: placeholder as Registry['admin.mailbox.attachment']['types'],
+  },
+  'admin.mailbox.reply': {
+    methods: ["POST"],
+    pattern: '/api/v1/admin/mailbox/:uid/reply',
+    tokens: [[0,"api"],[0,"v1"],[0,"admin"],[0,"mailbox"],[1,"uid"],[0,"reply"]],
+    types: placeholder as Registry['admin.mailbox.reply']['types'],
+  },
 } as const satisfies Record<string, AdonisEndpoint>
 
 export { routes }

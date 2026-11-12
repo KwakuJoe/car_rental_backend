@@ -326,5 +326,11 @@ export interface ApiDefinition {
       destroy: typeof routes['admin.alert_recipients.destroy']
       test: typeof routes['admin.alert_recipients.test']
     }
+    mailbox: {
+      index: typeof routes['admin.mailbox.index']
+      show: typeof routes['admin.mailbox.show']
+      attachment: typeof routes['admin.mailbox.attachment']
+      reply: typeof routes['admin.mailbox.reply']
+    }
   }
 }

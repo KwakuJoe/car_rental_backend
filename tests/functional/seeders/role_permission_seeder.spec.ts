@@ -39,6 +39,7 @@ test.group('role_permission_seeder', (group) => {
         'customers.view_documents',
         'drivers.manage',
         'drivers.view',
+        'emails.view',
         'expenses.approve',
         'expenses.manage',
         'expenses.view',
@@ -77,6 +78,7 @@ test.group('role_permission_seeder', (group) => {
       [
         'users.manage',
         'settings.manage',
+        'emails.view',
         'audit.view',
         'fleet.view',
         'fleet.manage',

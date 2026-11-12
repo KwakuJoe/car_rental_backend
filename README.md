@@ -63,6 +63,7 @@ In production:
 
 - Set `PROXY_SECRET` to the same value as the frontend's `BACKEND_PROXY_SECRET`. Without it, every visitor shares one rate limit.
 - Set the Cloudinary, mNotify and SMTP variables. Without them, file uploads fail and messages are logged as skipped.
+- For the dashboard's Emails page, set `IMAP_USER` and `IMAP_PASSWORD` to the Hostinger mailbox (usually the same account as `SMTP_*`). `IMAP_HOST` and `IMAP_PORT` default to `imap.hostinger.com:993`.
 
 `prompt-reference/setup_command.txt` has the full list of variables and steps.
 

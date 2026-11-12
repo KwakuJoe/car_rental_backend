@@ -89,6 +89,12 @@ export const permissionData = [
     group: 'settings',
     description: 'Update business profile, branches, opening hours, closure dates and settings',
   },
+  {
+    name: 'Business mailbox',
+    slug: 'emails.view',
+    group: 'settings',
+    description: 'Read and reply to the business mailbox',
+  },
 
   // fleet
   {
@@ -343,6 +349,7 @@ export const rolePermissionMap: Record<string, string[]> = {
   'manager': [
     'users.manage',
     'settings.manage',
+    'emails.view',
     'audit.view',
     'fleet.view',
     'fleet.manage',

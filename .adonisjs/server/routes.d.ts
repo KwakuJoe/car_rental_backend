@@ -223,6 +223,10 @@ export type ScannedRoutes = {
     'admin.alert_recipients.update': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'admin.alert_recipients.destroy': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'admin.alert_recipients.test': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'admin.mailbox.index': { paramsTuple?: []; params?: {} }
+    'admin.mailbox.show': { paramsTuple: [ParamValue]; params: {'uid': ParamValue} }
+    'admin.mailbox.attachment': { paramsTuple: [ParamValue,ParamValue]; params: {'uid': ParamValue,'index': ParamValue} }
+    'admin.mailbox.reply': { paramsTuple: [ParamValue]; params: {'uid': ParamValue} }
   }
   GET: {
     'public.public.site': { paramsTuple?: []; params?: {} }
@@ -313,6 +317,9 @@ export type ScannedRoutes = {
     'admin.messages.index': { paramsTuple?: []; params?: {} }
     'admin.messages.show': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'admin.alert_recipients.index': { paramsTuple?: []; params?: {} }
+    'admin.mailbox.index': { paramsTuple?: []; params?: {} }
+    'admin.mailbox.show': { paramsTuple: [ParamValue]; params: {'uid': ParamValue} }
+    'admin.mailbox.attachment': { paramsTuple: [ParamValue,ParamValue]; params: {'uid': ParamValue,'index': ParamValue} }
   }
   HEAD: {
     'public.public.site': { paramsTuple?: []; params?: {} }
@@ -403,6 +410,9 @@ export type ScannedRoutes = {
     'admin.messages.index': { paramsTuple?: []; params?: {} }
     'admin.messages.show': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'admin.alert_recipients.index': { paramsTuple?: []; params?: {} }
+    'admin.mailbox.index': { paramsTuple?: []; params?: {} }
+    'admin.mailbox.show': { paramsTuple: [ParamValue]; params: {'uid': ParamValue} }
+    'admin.mailbox.attachment': { paramsTuple: [ParamValue,ParamValue]; params: {'uid': ParamValue,'index': ParamValue} }
   }
   POST: {
     'auth.access_tokens.store': { paramsTuple?: []; params?: {} }
@@ -481,6 +491,7 @@ export type ScannedRoutes = {
     'admin.messages.retry': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'admin.alert_recipients.store': { paramsTuple?: []; params?: {} }
     'admin.alert_recipients.test': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'admin.mailbox.reply': { paramsTuple: [ParamValue]; params: {'uid': ParamValue} }
   }
   PUT: {
     'admin.users.update': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }

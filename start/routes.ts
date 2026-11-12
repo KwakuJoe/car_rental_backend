@@ -570,6 +570,16 @@ router
             router.post('alert-recipients/:id/test', [controllers.admin.AlertRecipients, 'test'])
           })
           .use(middleware.permission({ permissions: ['settings.manage'] }))
+
+        // The business mailbox (Hostinger), read and answered in the dashboard
+        router
+          .group(() => {
+            router.get('mailbox', [controllers.admin.Mailbox, 'index'])
+            router.get('mailbox/:uid', [controllers.admin.Mailbox, 'show'])
+            router.get('mailbox/:uid/attachments/:index', [controllers.admin.Mailbox, 'attachment'])
+            router.post('mailbox/:uid/reply', [controllers.admin.Mailbox, 'reply'])
+          })
+          .use(middleware.permission({ permissions: ['emails.view'] }))
       })
       .prefix('admin')
       .as('admin')

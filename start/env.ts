@@ -68,6 +68,12 @@ export default await Env.create(new URL('../', import.meta.url), {
   SMTP_PASSWORD: Env.schema.string.optional(),
   SMTP_SECURE: Env.schema.boolean.optional(),
 
+  // The business mailbox (Hostinger) for the dashboard's Emails page - optional
+  IMAP_HOST: Env.schema.string.optional(),
+  IMAP_PORT: Env.schema.number.optional(),
+  IMAP_USER: Env.schema.string.optional(),
+  IMAP_PASSWORD: Env.schema.secret.optional(),
+
   CLOUDINARY_CLOUD_NAME: Env.schema.string.optional(),
   CLOUDINARY_API_KEY: Env.schema.string.optional(),
   CLOUDINARY_API_SECRET: Env.schema.secret.optional(),

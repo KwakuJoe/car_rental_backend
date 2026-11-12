@@ -3,6 +3,8 @@ import Notification from '#models/notification'
 import NotificationTransformer from '#transformers/notification_transformer'
 import NotificationService from '#services/notification_service'
 import { listNotificationsValidator } from '#validators/notification'
+import MailboxService from '#services/mailbox_service'
+import { userCan } from '#helpers/permissions'
 
 export default class NotificationsController {
   async index({ auth, request, response, serialize }: HttpContext) {
@@ -34,9 +36,12 @@ export default class NotificationsController {
       .whereNull('read_at')
       .count('* as total')
 
+    // Unread emails in the business mailbox, for staff who can read it (added to the bell)
+    const emails = (await userCan(user, 'emails.view')) ? await MailboxService.unreadCount() : 0
+
     return response.ok({
       message: 'Unread notifications counted',
-      data: { count: Number(result[0].$extras.total) },
+      data: { count: Number(result[0].$extras.total), emails },
     })
   }
 
