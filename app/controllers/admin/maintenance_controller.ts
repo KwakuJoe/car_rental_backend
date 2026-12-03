@@ -6,7 +6,10 @@ import JobCard, { OPEN_JOB_STATUSES } from '#models/job_card'
 import MaintenanceSchedule from '#models/maintenance_schedule'
 import AuditService from '#services/audit_service'
 import { BookingError } from '#services/bookings/booking_service'
-import MaintenanceService, { type JobCardInput } from '#services/maintenance/maintenance_service'
+import MaintenanceService, {
+  type JobCardInput,
+  type ScheduleInput,
+} from '#services/maintenance/maintenance_service'
 import { currentBusiness } from '#services/memo'
 import {
   cancelJobCardValidator,
@@ -50,6 +53,27 @@ const carJson = (car: Car | null | undefined) =>
       }
     : null
 
+/** The form's dates as plain days (the time side), plus the distance side */
+const scheduleInput = (payload: {
+  intervalMonths?: number | null
+  lastDoneOn?: DateTime | null
+  nextDueOn?: DateTime | null
+  intervalKm?: number | null
+  lastDoneKm?: number | null
+  nextDueKm?: number | null
+}): ScheduleInput => {
+  const day = (value: DateTime | null | undefined) =>
+    value ? DateTime.fromISO(value.toISODate()!) : null
+  return {
+    intervalMonths: payload.intervalMonths ?? null,
+    lastDoneOn: day(payload.lastDoneOn),
+    nextDueOn: day(payload.nextDueOn),
+    intervalKm: payload.intervalKm ?? null,
+    lastDoneKm: payload.lastDoneKm ?? null,
+    nextDueKm: payload.nextDueKm ?? null,
+  }
+}
+
 const scheduleJson = (schedule: MaintenanceSchedule, today: string) => ({
   id: schedule.id,
   carId: schedule.carId,
@@ -58,10 +82,14 @@ const scheduleJson = (schedule: MaintenanceSchedule, today: string) => ({
   intervalMonths: schedule.intervalMonths,
   remindDaysBefore: schedule.remindDaysBefore,
   lastDoneOn: schedule.lastDoneOn?.toISODate() ?? null,
-  nextDueOn: schedule.nextDueOn.toISODate(),
+  nextDueOn: schedule.nextDueOn?.toISODate() ?? null,
+  intervalKm: schedule.intervalKm,
+  remindAtPercent: schedule.remindAtPercent,
+  lastDoneKm: schedule.lastDoneKm,
+  nextDueKm: schedule.nextDueKm,
   active: schedule.active,
   notes: schedule.notes,
-  ...MaintenanceService.state(schedule, today),
+  ...MaintenanceService.state(schedule, today, schedule.car.currentOdometerKm),
 })
 
 const jobCardJson = (card: JobCard) => ({
@@ -158,7 +186,8 @@ export default class MaintenanceController {
       .where('active', true)
       .whereHas('car', (car) => car.whereNull('archived_at').whereNot('status', 'retired'))
       .preload('car')
-      .orderBy('next_due_on', 'asc')
+      .orderByRaw('next_due_on asc nulls last')
+      .orderBy('next_due_km', 'asc')
     if (payload.carId) query.where('car_id', payload.carId)
     if (payload.search) {
       const term = `%${payload.search}%`
@@ -174,7 +203,11 @@ export default class MaintenanceController {
       )
     }
     const schedules = await query
-    const rows = schedules.map((schedule) => scheduleJson(schedule, today))
+    // Most urgent first: overdue, then due soon (by time or distance), then the rest by date
+    const rank = { overdue: 0, due_soon: 1, ok: 2 }
+    const rows = schedules
+      .map((schedule) => scheduleJson(schedule, today))
+      .sort((a, b) => rank[a.state] - rank[b.state])
     const overdue = rows.filter((row) => row.state === 'overdue')
     const dueSoon = rows.filter((row) => row.state === 'due_soon')
     const inGarage = await JobCard.query()
@@ -219,30 +252,37 @@ export default class MaintenanceController {
       })
     }
     const today = DateTime.now().setZone(tz).startOf('day')
-    const last = payload.lastDoneOn ? DateTime.fromISO(payload.lastDoneOn.toISODate()!) : null
-    const nextDueOn = payload.nextDueOn
-      ? DateTime.fromISO(payload.nextDueOn.toISODate()!)
-      : MaintenanceService.nextDue(last ?? today, payload.intervalMonths)
-    const created = await MaintenanceSchedule.createMany(
+    const input = scheduleInput(payload)
+    // Each car's own odometer is where a distance schedule starts from
+    const planned = await attempt(response, async () =>
       cars.map((car) => ({
+        car,
+        plan: MaintenanceService.plan(input, { today, odometerKm: car.currentOdometerKm }),
+      }))
+    )
+    if (!planned.ok) return planned.reply
+    const created = await MaintenanceSchedule.createMany(
+      planned.value.map(({ car, plan }) => ({
         carId: car.id,
         task: payload.task,
-        intervalMonths: payload.intervalMonths,
+        ...plan,
         remindDaysBefore: payload.remindDaysBefore ?? 14,
-        lastDoneOn: last,
-        nextDueOn,
+        remindAtPercent: payload.remindAtPercent ?? 80,
         active: true,
         notes: payload.notes ?? null,
         createdBy: auth.getUserOrFail().id,
       }))
     )
+    const first = planned.value[0].plan
     await AuditService.record(ctx, {
       action: 'maintenance.schedule_created',
       subject: { type: 'maintenance_schedule', id: created[0].id, label: payload.task },
       after: {
         cars: cars.length,
-        intervalMonths: payload.intervalMonths,
-        nextDueOn: nextDueOn.toISODate(),
+        intervalMonths: first.intervalMonths,
+        nextDueOn: first.nextDueOn?.toISODate() ?? null,
+        intervalKm: first.intervalKm,
+        remindAtPercent: payload.remindAtPercent ?? 80,
       },
     })
     return response.created({
@@ -256,23 +296,32 @@ export default class MaintenanceController {
     const { params, request, response } = ctx
     const payload = await request.validateUsing(updateScheduleValidator)
     const schedule = await MaintenanceSchedule.findOrFail(params.id)
-    const before = {
+    await schedule.load('car')
+    const snapshot = () => ({
       task: schedule.task,
       intervalMonths: schedule.intervalMonths,
-      nextDueOn: schedule.nextDueOn.toISODate(),
+      nextDueOn: schedule.nextDueOn?.toISODate() ?? null,
+      intervalKm: schedule.intervalKm,
+      nextDueKm: schedule.nextDueKm,
+      remindAtPercent: schedule.remindAtPercent,
       active: schedule.active,
-    }
-    const last = payload.lastDoneOn ? DateTime.fromISO(payload.lastDoneOn.toISODate()!) : null
+    })
+    const before = snapshot()
+    const planned = await attempt(response, async () =>
+      MaintenanceService.plan(scheduleInput(payload), {
+        today: DateTime.now()
+          .setZone(await zone())
+          .startOf('day'),
+        odometerKm: schedule.car.currentOdometerKm,
+        existing: schedule,
+      })
+    )
+    if (!planned.ok) return planned.reply
     schedule.merge({
       task: payload.task,
-      intervalMonths: payload.intervalMonths,
+      ...planned.value,
       remindDaysBefore: payload.remindDaysBefore ?? schedule.remindDaysBefore,
-      lastDoneOn: last,
-      nextDueOn: payload.nextDueOn
-        ? DateTime.fromISO(payload.nextDueOn.toISODate()!)
-        : last
-          ? MaintenanceService.nextDue(last, payload.intervalMonths)
-          : schedule.nextDueOn,
+      remindAtPercent: payload.remindAtPercent ?? schedule.remindAtPercent,
       notes: payload.notes ?? null,
       active: payload.active ?? schedule.active,
     })
@@ -281,14 +330,8 @@ export default class MaintenanceController {
       action: 'maintenance.schedule_updated',
       subject: { type: 'maintenance_schedule', id: schedule.id, label: schedule.task },
       before,
-      after: {
-        task: schedule.task,
-        intervalMonths: schedule.intervalMonths,
-        nextDueOn: schedule.nextDueOn.toISODate(),
-        active: schedule.active,
-      },
+      after: snapshot(),
     })
-    await schedule.load('car')
     const today = DateTime.now()
       .setZone(await zone())
       .toISODate()!
@@ -412,6 +455,7 @@ export default class MaintenanceController {
           odometerKm: payload.odometerKm ?? null,
           paidVia: payload.paidVia ?? null,
           recordExpense: payload.recordExpense ?? true,
+          receiptFileId: payload.receiptFileId ?? null,
         },
         auth.getUserOrFail()
       )

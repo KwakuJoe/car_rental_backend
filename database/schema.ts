@@ -681,7 +681,7 @@ export class CreditNoteSchema extends BaseModel {
 }
 
 export class CustomerIdentitySchema extends BaseModel {
-  static $columns = ['backFileId', 'createdAt', 'createdBy', 'customerId', 'expiresOn', 'frontFileId', 'id', 'issuedOn', 'issuingCountry', 'licenceClass', 'number', 'rejectionReason', 'status', 'type', 'updatedAt', 'verifiedAt', 'verifiedBy'] as const
+  static $columns = ['backFileId', 'createdAt', 'createdBy', 'customerId', 'expiresOn', 'frontFileId', 'id', 'issuedOn', 'issuingCountry', 'licenceClass', 'number', 'photosDeletedAt', 'rejectionReason', 'status', 'type', 'updatedAt', 'verifiedAt', 'verifiedBy'] as const
   $columns = CustomerIdentitySchema.$columns
   @column()
   declare backFileId: string | null
@@ -705,6 +705,8 @@ export class CustomerIdentitySchema extends BaseModel {
   declare licenceClass: string | null
   @column()
   declare number: string
+  @column.dateTime()
+  declare photosDeletedAt: DateTime | null
   @column()
   declare rejectionReason: string | null
   @column()
@@ -775,7 +777,7 @@ export class CustomerSchema extends BaseModel {
 }
 
 export class DeliveryZoneSchema extends BaseModel {
-  static $columns = ['active', 'afterHoursAmount', 'availableOnline', 'collectionAmount', 'createdAt', 'createdBy', 'deliveryAmount', 'description', 'id', 'name', 'sortOrder', 'updatedAt'] as const
+  static $columns = ['active', 'afterHoursAmount', 'availableOnline', 'collectionAmount', 'createdAt', 'createdBy', 'deliveryAmount', 'description', 'id', 'mapsUrl', 'name', 'sortOrder', 'updatedAt'] as const
   $columns = DeliveryZoneSchema.$columns
   @column()
   declare active: boolean
@@ -795,6 +797,8 @@ export class DeliveryZoneSchema extends BaseModel {
   declare description: string | null
   @column({ isPrimary: true })
   declare id: string
+  @column()
+  declare mapsUrl: string | null
   @column()
   declare name: string
   @column()
@@ -1102,7 +1106,7 @@ export class InspectionPhotoSchema extends BaseModel {
 }
 
 export class InspectionSchema extends BaseModel {
-  static $columns = ['agreementHash', 'bookingId', 'carId', 'checklist', 'completedAt', 'createdAt', 'exterior', 'fuelLevel', 'id', 'inspectedBy', 'interior', 'notes', 'odometerKm', 'paymentConfirmed', 'paymentConfirmedBy', 'paymentOverrideReason', 'signatureFileId', 'signedAt', 'signedName', 'signerDevice', 'signerIp', 'status', 'termsVersionId', 'type', 'updatedAt'] as const
+  static $columns = ['agreementHash', 'bookingId', 'carId', 'checklist', 'completedAt', 'createdAt', 'exterior', 'fuelLevel', 'id', 'idChecked', 'idCheckedBy', 'inspectedBy', 'interior', 'notes', 'odometerKm', 'paymentConfirmed', 'paymentConfirmedBy', 'paymentOverrideReason', 'signatureFileId', 'signedAt', 'signedName', 'signerDevice', 'signerIp', 'status', 'termsVersionId', 'type', 'updatedAt'] as const
   $columns = InspectionSchema.$columns
   @column()
   declare agreementHash: string | null
@@ -1122,6 +1126,10 @@ export class InspectionSchema extends BaseModel {
   declare fuelLevel: number | null
   @column({ isPrimary: true })
   declare id: string
+  @column()
+  declare idChecked: boolean
+  @column()
+  declare idCheckedBy: string | null
   @column()
   declare inspectedBy: string | null
   @column()
@@ -1259,7 +1267,7 @@ export class JobCardSchema extends BaseModel {
 }
 
 export class MaintenanceScheduleSchema extends BaseModel {
-  static $columns = ['active', 'carId', 'createdAt', 'createdBy', 'id', 'intervalMonths', 'lastDoneOn', 'nextDueOn', 'notes', 'remindDaysBefore', 'task', 'updatedAt'] as const
+  static $columns = ['active', 'carId', 'createdAt', 'createdBy', 'id', 'intervalKm', 'intervalMonths', 'lastDoneKm', 'lastDoneOn', 'nextDueKm', 'nextDueOn', 'notes', 'remindAtPercent', 'remindDaysBefore', 'task', 'updatedAt'] as const
   $columns = MaintenanceScheduleSchema.$columns
   @column()
   declare active: boolean
@@ -1272,13 +1280,21 @@ export class MaintenanceScheduleSchema extends BaseModel {
   @column({ isPrimary: true })
   declare id: string
   @column()
-  declare intervalMonths: number
+  declare intervalKm: number | null
+  @column()
+  declare intervalMonths: number | null
+  @column()
+  declare lastDoneKm: number | null
   @column.date()
   declare lastDoneOn: DateTime | null
+  @column()
+  declare nextDueKm: number | null
   @column.date()
-  declare nextDueOn: DateTime
+  declare nextDueOn: DateTime | null
   @column()
   declare notes: string | null
+  @column()
+  declare remindAtPercent: number
   @column()
   declare remindDaysBefore: number
   @column()

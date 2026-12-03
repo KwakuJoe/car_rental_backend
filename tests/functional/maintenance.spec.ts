@@ -10,6 +10,7 @@ import AlertRecipient from '#models/alert_recipient'
 import CarAllocation from '#models/car_allocation'
 import Expense from '#models/expense'
 import ExpenseCategory from '#models/expense_category'
+import File from '#models/file'
 import MaintenanceSchedule from '#models/maintenance_schedule'
 import Notification from '#models/notification'
 import OutboundMessage from '#models/outbound_message'
@@ -133,6 +134,19 @@ const accra = () => DateTime.now().setZone('Africa/Accra')
 const day = (offset: number) => accra().plus({ days: offset }).toISODate()!
 const at = (offset: number, time = '09:00') => `${day(offset)}T${time}`
 
+const receiptUpload = (purpose: 'expense_receipt' | 'signature' = 'expense_receipt') =>
+  File.create({
+    disk: 'cloudinary',
+    path: `wynk/${purpose}/${Math.random()}`,
+    url: `https://res.cloudinary.com/test/${purpose}.jpg`,
+    originalName: 'receipt.jpg',
+    mime: 'image/jpeg',
+    size: 1000,
+    purpose,
+    isPrivate: true,
+    metadata: {},
+  })
+
 test.group('maintenance', (group) => {
   group.each.setup(() => testUtils.db().withGlobalTransaction())
 
@@ -237,9 +251,21 @@ test.group('maintenance', (group) => {
     assert.oneOf(clash.status(), [409, 422])
 
     // Completed: free again, cost recorded against the car, schedule moved on
+    // Only a receipt upload is accepted as the receipt
+    const signature = await receiptUpload('signature')
+    const wrongFile = await client
+      .post(`/api/v1/admin/job-cards/${card.id}/complete`)
+      .json({
+        odometerKm: 1500,
+        paidVia: 'momo',
+        receiptFileId: signature.id,
+      })
+      .loginAs(ctx.owner)
+    wrongFile.assertStatus(422)
+    const receipt = await receiptUpload()
     const completed = await client
       .post(`/api/v1/admin/job-cards/${card.id}/complete`)
-      .json({ odometerKm: 1500, paidVia: 'momo' })
+      .json({ odometerKm: 1500, paidVia: 'momo', receiptFileId: receipt.id })
       .loginAs(ctx.owner)
     completed.assertStatus(200)
     assert.equal(json(completed).data.status, 'completed')
@@ -248,9 +274,14 @@ test.group('maintenance', (group) => {
     assert.equal(expense.amount, 60_000)
     assert.equal(expense.carId, ctx.car.id)
     assert.equal(expense.status, 'approved')
+    // The garage bill is kept on the expense
+    assert.equal(expense.receiptFileId, receipt.id)
+    await receipt.refresh()
+    assert.equal(receipt.attachableType, 'expense')
+    assert.equal(receipt.attachableId, expense.id)
     await schedule.refresh()
     assert.equal(schedule.lastDoneOn?.toISODate(), accra().toISODate())
-    assert.equal(schedule.nextDueOn.toISODate(), accra().plus({ months: 3 }).toISODate())
+    assert.equal(schedule.nextDueOn?.toISODate(), accra().plus({ months: 3 }).toISODate())
     await ctx.car.refresh()
     assert.equal(ctx.car.currentOdometerKm, 1500)
 
@@ -373,5 +404,182 @@ test.group('maintenance', (group) => {
 
     const second = await MaintenanceAlerts.check()
     assert.equal(second.alerted, 0)
+  })
+  test('schedules by distance or both: reminded at 80%, overdue past the reading, whichever first', async ({
+    client,
+    assert,
+  }) => {
+    const ctx = await setup()
+    // Every 5,000 km, last done at 0: reminded at 4,000, due at 5,000
+    const created = await client
+      .post('/api/v1/admin/maintenance/schedules')
+      .json({ carIds: [ctx.car.id], task: 'Engine oil', intervalKm: 5000, lastDoneKm: 0 })
+      .loginAs(ctx.owner)
+    created.assertStatus(201)
+    const list = async () => {
+      const response = await client.get('/api/v1/admin/maintenance/schedules').loginAs(ctx.viewer)
+      return json(response).data[0]
+    }
+    let row = await list()
+    assert.equal(row.nextDueKm, 5000)
+    assert.equal(row.remindAtKm, 4000)
+    assert.isNull(row.nextDueOn)
+    assert.isNull(row.daysLeft)
+    assert.equal(row.state, 'ok')
+    assert.equal(row.kmLeft, 4000)
+
+    await Car.query().where('id', ctx.car.id).update({ current_odometer_km: 4200 })
+    row = await list()
+    assert.equal(row.state, 'due_soon')
+    assert.equal(row.dueBy, 'distance')
+    assert.equal(row.kmLeft, 800)
+
+    // Both: months not due for ages, but the km are past - overdue by distance
+    await client
+      .post('/api/v1/admin/maintenance/schedules')
+      .json({
+        carIds: [ctx.second.id],
+        task: 'Full service',
+        intervalMonths: 6,
+        lastDoneOn: day(-10),
+        intervalKm: 10000,
+        lastDoneKm: 9000,
+        remindAtPercent: 90,
+      })
+      .loginAs(ctx.owner)
+    const due = json(
+      await client
+        .get('/api/v1/admin/maintenance/schedules')
+        .qs({ state: 'due' })
+        .loginAs(ctx.viewer)
+    )
+    assert.equal(due.meta.overdue, 1)
+    assert.equal(due.meta.dueSoon, 1)
+    const full = due.data[0]
+    assert.equal(full.task, 'Full service')
+    assert.equal(full.state, 'overdue')
+    assert.equal(full.dueBy, 'distance')
+    assert.equal(full.kmLeft, -1000)
+    assert.isAbove(full.daysLeft, 100)
+    assert.equal(full.remindAtPercent, 90)
+
+    // No reading given: starts from each car's own odometer
+    await client
+      .post('/api/v1/admin/maintenance/schedules')
+      .json({ categoryId: ctx.category.id, task: 'Tyre rotation', intervalKm: 8000 })
+      .loginAs(ctx.owner)
+    const tyres = await MaintenanceSchedule.query().where('task', 'Tyre rotation')
+    assert.sameMembers(
+      tyres.map((schedule) => schedule.nextDueKm),
+      [4200 + 8000, 20_000 + 8000]
+    )
+
+    // Neither: refused
+    const none = await client
+      .post('/api/v1/admin/maintenance/schedules')
+      .json({ carIds: [ctx.car.id], task: 'Nothing' })
+      .loginAs(ctx.owner)
+    none.assertStatus(422)
+
+    // Switched to time only: the distance side is cleared
+    const updated = await client
+      .put(`/api/v1/admin/maintenance/schedules/${row.id}`)
+      .json({ task: 'Engine oil', intervalMonths: 3, intervalKm: null })
+      .loginAs(ctx.owner)
+    updated.assertStatus(200)
+    assert.isNull(json(updated).data.nextDueKm)
+    assert.isNotNull(json(updated).data.nextDueOn)
+  })
+
+  test('completing a job card moves a distance schedule on from the reading (needed)', async ({
+    client,
+    assert,
+  }) => {
+    const ctx = await setup()
+    await client
+      .post('/api/v1/admin/maintenance/schedules')
+      .json({ carIds: [ctx.car.id], task: 'Engine oil', intervalKm: 5000, nextDueKm: 1200 })
+      .loginAs(ctx.owner)
+    const schedule = await MaintenanceSchedule.query().where('car_id', ctx.car.id).firstOrFail()
+    const opened = await client
+      .post('/api/v1/admin/job-cards')
+      .json({
+        carId: ctx.car.id,
+        type: 'service',
+        title: 'Oil change',
+        doneBy: 'in_house',
+        mechanicName: 'Kofi',
+        openedAt: at(-1, '08:00'),
+        scheduleIds: [schedule.id],
+      })
+      .loginAs(ctx.owner)
+    opened.assertStatus(201)
+    const card = json(opened).data
+
+    const missing = await client
+      .post(`/api/v1/admin/job-cards/${card.id}/complete`)
+      .json({})
+      .loginAs(ctx.owner)
+    missing.assertStatus(422)
+    assert.equal(json(missing).errors[0].field, 'odometerKm')
+
+    const done = await client
+      .post(`/api/v1/admin/job-cards/${card.id}/complete`)
+      .json({ odometerKm: 1300 })
+      .loginAs(ctx.owner)
+    done.assertStatus(200)
+    await schedule.refresh()
+    assert.equal(schedule.lastDoneKm, 1300)
+    assert.equal(schedule.nextDueKm, 6300)
+    assert.isNull(schedule.nextDueOn)
+  })
+
+  test('distance alerts: once past the reminder reading, once overdue, and right after a new reading', async ({
+    client,
+    assert,
+  }) => {
+    const ctx = await setup()
+    await AlertRecipient.create({
+      name: 'Fleet lead',
+      phone: '+233201112222',
+      email: 'fleet@wynk.test',
+      alerts: { maintenance_due: ['sms'] },
+      active: true,
+    })
+    // Due at 5,000, reminded at 4,000; the car is at 1,000
+    await client
+      .post('/api/v1/admin/maintenance/schedules')
+      .json({ carIds: [ctx.car.id], task: 'Engine oil', intervalKm: 5000, lastDoneKm: 0 })
+      .loginAs(ctx.owner)
+    let run = await MaintenanceAlerts.check()
+    assert.equal(run.alerted, 0)
+
+    // A new reading past the reminder: alerted straight away, once
+    const moved = await client
+      .post(`/api/v1/admin/cars/${ctx.car.id}/odometer`)
+      .json({ odometerKm: 4300 })
+      .loginAs(ctx.owner)
+    moved.assertStatus(200)
+    let sms = await OutboundMessage.query().where('kind', 'staff_maintenance_due')
+    assert.lengthOf(sms, 1)
+    assert.include(sms[0].body, 'in 700 km')
+    // The car at a glance, not just its plate
+    assert.include(sms[0].body, 'Toyota Corolla (GR 1234-22)')
+    run = await MaintenanceAlerts.check()
+    assert.equal(run.alerted, 0)
+
+    // Past the due reading: overdue, once (again only a week later)
+    await Car.query().where('id', ctx.car.id).update({ current_odometer_km: 5200 })
+    run = await MaintenanceAlerts.check()
+    assert.equal(run.alerted, 1)
+    run = await MaintenanceAlerts.check()
+    assert.equal(run.alerted, 0)
+    sms = await OutboundMessage.query()
+      .where('kind', 'staff_maintenance_due')
+      .orderBy('created_at', 'desc')
+    assert.include(sms[0].body, '200 km over')
+    const bell = await Notification.query().where('type', 'maintenance_due').first()
+    assert.include(bell!.title, 'Toyota Corolla (GR 1234-22)')
+    assert.include(bell!.body, 'Silver Toyota Corolla 2022')
   })
 })

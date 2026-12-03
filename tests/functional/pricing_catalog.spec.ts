@@ -78,6 +78,26 @@ test.group('pricing catalog', (group) => {
       .json({ name: 'Tema', deliveryAmount: 20000, collectionAmount: 20000 })
       .loginAs(pricer)
     pricerZone.assertStatus(201)
+
+    // A zone's map link must be Google Maps (it opens on the website)
+    const zone = json(pricerZone).data
+    const notMaps = await client
+      .put(`/api/v1/admin/delivery-zones/${zone.id}`)
+      .json({
+        name: 'Tema',
+        deliveryAmount: 20000,
+        collectionAmount: 20000,
+        mapsUrl: 'https://example.com/tema',
+      })
+      .loginAs(pricer)
+    notMaps.assertStatus(422)
+    const mapsUrl = 'https://maps.app.goo.gl/AbCdEf123'
+    const linked = await client
+      .put(`/api/v1/admin/delivery-zones/${zone.id}`)
+      .json({ name: 'Tema', deliveryAmount: 20000, collectionAmount: 20000, mapsUrl })
+      .loginAs(pricer)
+    linked.assertStatus(200)
+    assert.equal(json(linked).data.mapsUrl, mapsUrl)
   })
 
   test('protection plans: only one default; an inactive plan is never the default', async ({

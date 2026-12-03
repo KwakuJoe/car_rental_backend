@@ -1,6 +1,6 @@
 import { test } from '@japa/runner'
 import testUtils from '@adonisjs/core/services/test_utils'
-import AlertRecipient from '#models/alert_recipient'
+import AlertRecipient, { STAFF_ALERT_KEYS } from '#models/alert_recipient'
 import Business from '#models/business'
 import OutboundMessage from '#models/outbound_message'
 import Role from '#models/role'
@@ -95,5 +95,30 @@ test.group('alert recipients (Settings → Notifications)', (group) => {
     // Unknown alerts are ignored, not stored
     const odd = await post({ name: 'Odd', email: 'a@b.test', alerts: { birthdays: ['email'] } })
     odd.assertStatus(201)
+  })
+  test('every alert in the list can be switched on and is saved', async ({ client, assert }) => {
+    const user = await owner()
+    const alerts = Object.fromEntries(STAFF_ALERT_KEYS.map((key) => [key, ['sms', 'email']]))
+    const added = await client
+      .post('/api/v1/admin/alert-recipients')
+      .loginAs(user)
+      .json({ name: 'Fleet lead', phone: '024 111 2222', email: 'fleet@wynk.test', alerts })
+    added.assertStatus(201)
+    const saved = await AlertRecipient.findOrFail(json(added).data.id)
+    assert.sameMembers(Object.keys(saved.alerts), STAFF_ALERT_KEYS)
+
+    // And on an edit (e.g. switching "Service due" on later)
+    const updated = await client
+      .put(`/api/v1/admin/alert-recipients/${saved.id}`)
+      .loginAs(user)
+      .json({
+        name: 'Fleet lead',
+        phone: '024 111 2222',
+        email: 'fleet@wynk.test',
+        alerts: { maintenance_due: ['email'] },
+      })
+    updated.assertStatus(200)
+    await saved.refresh()
+    assert.deepEqual(saved.alerts, { maintenance_due: ['email'] })
   })
 })

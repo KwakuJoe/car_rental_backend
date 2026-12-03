@@ -41,6 +41,8 @@ export type CheckOutDraft = {
   /** A manager lets the car go before the balance/deposit is paid (with a reason) */
   paymentConfirmed?: boolean
   paymentOverrideReason?: string | null
+  /** Someone looked at the real card and it matches the person collecting */
+  idChecked?: boolean
 }
 
 /**
@@ -109,6 +111,10 @@ export default class CheckOutService {
         inspection.paymentConfirmed = false
         inspection.paymentConfirmedBy = null
         inspection.paymentOverrideReason = null
+      }
+      if (draft.idChecked !== undefined) {
+        inspection.idChecked = draft.idChecked
+        inspection.idCheckedBy = draft.idChecked ? user.id : null
       }
       await inspection.save()
       if (draft.photo) {
@@ -183,6 +189,16 @@ export default class CheckOutService {
         booking.driveType === 'self_drive'
           ? 'Check the customer’s ID and driving licence against the real cards, then verify them.'
           : 'Check the customer’s ID against the real card, then verify it.'
+      ),
+      // Every time, even for a verified customer: the records follow the phone number,
+      // so only a look at the card and the person proves who is collecting
+      rule(
+        'id_seen',
+        'ID seen in person',
+        inspection.idChecked,
+        booking.driveType === 'self_drive'
+          ? 'Look at the customer’s ID and driving licence and check they match the person, then tick it.'
+          : 'Look at the customer’s ID and check it matches the person, then tick it.'
       ),
       ...(booking.driveType === 'chauffeur'
         ? [
@@ -379,6 +395,7 @@ export default class CheckOutService {
             fuelLevel: inspection.fuelLevel,
             termsVersion: terms.version,
             agreementHash,
+            idCheckedBy: inspection.idCheckedBy,
           },
         },
         trx

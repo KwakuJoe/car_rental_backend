@@ -12,6 +12,7 @@ import router from '@adonisjs/core/services/router'
 import {
   loginThrottle,
   publicBookThrottle,
+  publicDocumentThrottle,
   publicLookupThrottle,
   publicPayThrottle,
   publicReadThrottle,
@@ -47,6 +48,9 @@ router
         router
           .post('bookings/:token/proof', [controllers.Public, 'uploadProof'])
           .use(publicPayThrottle)
+        router
+          .post('bookings/:token/documents', [controllers.Public, 'uploadDocument'])
+          .use(publicDocumentThrottle)
         router
           .post('bookings/:token/payments', [controllers.Public, 'submitPayment'])
           .use(publicPayThrottle)

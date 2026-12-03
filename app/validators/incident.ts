@@ -78,6 +78,8 @@ export const fineValidator = vine.create({
 export const payFineValidator = vine.create({
   paidVia: vine.enum(EXPENSE_PAID_VIA),
   paidAt: vine.string().trim().maxLength(40).optional(),
+  // A photo or PDF of the receipt (POST /files, purpose expense_receipt) - kept on the expense
+  receiptFileId: vine.string().maxLength(26).nullable().optional(),
 })
 
 export const reasonValidator = vine.create({

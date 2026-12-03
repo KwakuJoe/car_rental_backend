@@ -6,6 +6,7 @@ import CarAllocation from '#models/car_allocation'
 import CarDamage from '#models/car_damage'
 import Expense, { type ExpensePaidVia } from '#models/expense'
 import ExpenseCategory from '#models/expense_category'
+import ExpenseReceipt from '#services/expenses/expense_receipt'
 import JobCard, {
   OPEN_JOB_STATUSES,
   type JobCardLine,
@@ -19,10 +20,34 @@ import OdometerLog from '#models/odometer_log'
 import type User from '#models/user'
 import { BookingError } from '#services/bookings/booking_service'
 import IncidentService from '#services/incidents/incident_service'
+import { currentBusiness } from '#services/memo'
 import NumberingService from '#services/numbering_service'
 import { userCan } from '#helpers/permissions'
 
-export type ScheduleState = { state: 'overdue' | 'due_soon' | 'ok'; daysLeft: number }
+type Level = 'overdue' | 'due_soon' | 'ok'
+export type ScheduleState = {
+  state: Level
+  /** Days to the due date (null for a distance-only schedule) */
+  daysLeft: number | null
+  /** km to the due reading (null for a time-only schedule) */
+  kmLeft: number | null
+  /** The odometer reading the reminder goes off at */
+  remindAtKm: number | null
+  /** Which side makes it due soon / overdue (whichever comes first) */
+  dueBy: 'time' | 'distance' | null
+}
+
+const RANK: Record<Level, number> = { ok: 0, due_soon: 1, overdue: 2 }
+
+/** How often a service is due, from the schedule form (at least one interval) */
+export type ScheduleInput = {
+  intervalMonths?: number | null
+  lastDoneOn?: DateTime | null
+  nextDueOn?: DateTime | null
+  intervalKm?: number | null
+  lastDoneKm?: number | null
+  nextDueKm?: number | null
+}
 
 export type JobCardInput = {
   type: JobCardType
@@ -58,8 +83,9 @@ const isClash = (error: unknown) =>
   String((error as Error)?.message).includes('car_allocations_no_overlap')
 
 /**
- * Maintenance (M8.1), by time. Schedules: every N months per car; the next
- * due date moves on when a job card that covers it is completed. Job cards:
+ * Maintenance (M8.1). Schedules: every N months, every N km, or both
+ * (whichever comes first) per car; the next due date / reading moves on when
+ * a job card that covers it is completed. Job cards:
  * a service or repair at a garage or by the company's own mechanic; with an
  * expected-back time the car is off the road (a 'maintenance' allocation,
  * so no booking can take it) until it's completed or cancelled. Completing
@@ -72,13 +98,106 @@ export default class MaintenanceService {
     return from.plus({ months }).startOf('day')
   }
 
-  static state(schedule: MaintenanceSchedule, today: string): ScheduleState {
-    const due = schedule.nextDueOn.toISODate()!
-    const daysLeft = Math.round(DateTime.fromISO(due).diff(DateTime.fromISO(today), 'days').days)
-    return {
-      state: daysLeft < 0 ? 'overdue' : daysLeft <= schedule.remindDaysBefore ? 'due_soon' : 'ok',
-      daysLeft,
+  /**
+   * The time and distance sides of a schedule from the form: the next due
+   * date / reading is the one given, else the interval on from when it was
+   * last done, else (new, or newly by that measure) from today / the car's
+   * odometer now. An edit with neither keeps the current one. A side with
+   * no interval is switched off.
+   */
+  static plan(
+    input: ScheduleInput,
+    context: { today: DateTime; odometerKm: number; existing?: MaintenanceSchedule }
+  ) {
+    const { today, odometerKm, existing } = context
+    if (!input.intervalMonths && !input.intervalKm) {
+      throw new BookingError('intervalMonths', 'Set how often: every so many months, km, or both.')
     }
+    const time = (() => {
+      if (!input.intervalMonths) return { lastDoneOn: null, nextDueOn: null }
+      const last = input.lastDoneOn ?? null
+      const nextDueOn = input.nextDueOn
+        ? input.nextDueOn
+        : last
+          ? this.nextDue(last, input.intervalMonths)
+          : (existing?.nextDueOn ?? this.nextDue(today, input.intervalMonths))
+      return { lastDoneOn: last, nextDueOn }
+    })()
+    const distance = (() => {
+      if (!input.intervalKm) return { lastDoneKm: null, nextDueKm: null }
+      const last = input.lastDoneKm ?? null
+      const nextDueKm =
+        input.nextDueKm ??
+        (last !== null
+          ? last + input.intervalKm
+          : (existing?.nextDueKm ?? odometerKm + input.intervalKm))
+      return { lastDoneKm: last, nextDueKm }
+    })()
+    return {
+      intervalMonths: input.intervalMonths || null,
+      intervalKm: input.intervalKm || null,
+      ...time,
+      ...distance,
+    }
+  }
+
+  /** The reading the reminder goes off at: remind_at_percent of the way from the last service */
+  static remindAtKm(
+    schedule: Pick<MaintenanceSchedule, 'intervalKm' | 'nextDueKm' | 'remindAtPercent'>
+  ) {
+    if (schedule.intervalKm === null || schedule.nextDueKm === null) return null
+    return (
+      schedule.nextDueKm -
+      Math.round((schedule.intervalKm * (100 - schedule.remindAtPercent)) / 100)
+    )
+  }
+
+  /**
+   * Due soon / overdue by time, by distance (the car's odometer), or both -
+   * whichever comes first.
+   */
+  static state(schedule: MaintenanceSchedule, today: string, odometerKm: number): ScheduleState {
+    let daysLeft: number | null = null
+    let byTime: Level = 'ok'
+    if (schedule.nextDueOn) {
+      const due = schedule.nextDueOn.toISODate()!
+      daysLeft = Math.round(DateTime.fromISO(due).diff(DateTime.fromISO(today), 'days').days)
+      byTime = daysLeft < 0 ? 'overdue' : daysLeft <= schedule.remindDaysBefore ? 'due_soon' : 'ok'
+    }
+    let kmLeft: number | null = null
+    let byDistance: Level = 'ok'
+    const remindAtKm = this.remindAtKm(schedule)
+    if (schedule.nextDueKm !== null && remindAtKm !== null) {
+      kmLeft = schedule.nextDueKm - odometerKm
+      byDistance = kmLeft < 0 ? 'overdue' : odometerKm >= remindAtKm ? 'due_soon' : 'ok'
+    }
+    const state = RANK[byDistance] > RANK[byTime] ? byDistance : byTime
+    const dueBy = state === 'ok' ? null : RANK[byDistance] > RANK[byTime] ? 'distance' : 'time'
+    return { state, daysLeft, kmLeft, remindAtKm, dueBy }
+  }
+
+  /**
+   * The car's services due soon or overdue (by time or distance) - shown as
+   * a heads-up when it's about to go out. Doesn't stop the check-out.
+   */
+  static async dueFor(car: Car) {
+    const business = await currentBusiness()
+    const today = DateTime.now()
+      .setZone(business?.timezone || 'Africa/Accra')
+      .toISODate()!
+    const schedules = await MaintenanceSchedule.query()
+      .where('car_id', car.id)
+      .where('active', true)
+    return schedules
+      .map((schedule) => ({
+        id: schedule.id,
+        task: schedule.task,
+        nextDueOn: schedule.nextDueOn?.toISODate() ?? null,
+        nextDueKm: schedule.nextDueKm,
+        ...this.state(schedule, today, car.currentOdometerKm),
+      }))
+      .filter((item) => item.state !== 'ok')
+      .sort((a, b) => RANK[b.state] - RANK[a.state])
   }
 
   /** Takes the car off the road from openedAt to expectedBackAt (409 naming what's in the way). */
@@ -298,6 +417,7 @@ export default class MaintenanceService {
       odometerKm: number | null
       paidVia: ExpensePaidVia | null
       recordExpense: boolean
+      receiptFileId?: string | null
     },
     user: User
   ) {
@@ -320,11 +440,24 @@ export default class MaintenanceService {
         }
       }
 
+      const odometer = input.odometerKm ?? card.odometerKm
       const schedules = await this.schedulesFor(trx, card.carId, card.scheduleIds)
+      if (odometer === null && schedules.some((schedule) => schedule.intervalKm !== null)) {
+        throw new BookingError(
+          'odometerKm',
+          'Enter the odometer reading: the next service is due by distance.'
+        )
+      }
       for (const schedule of schedules) {
         schedule.useTransaction(trx)
-        schedule.lastDoneOn = done.startOf('day')
-        schedule.nextDueOn = this.nextDue(done, schedule.intervalMonths)
+        if (schedule.intervalMonths !== null) {
+          schedule.lastDoneOn = done.startOf('day')
+          schedule.nextDueOn = this.nextDue(done, schedule.intervalMonths)
+        }
+        if (schedule.intervalKm !== null) {
+          schedule.lastDoneKm = odometer
+          schedule.nextDueKm = odometer! + schedule.intervalKm
+        }
         await schedule.save()
       }
 
@@ -337,7 +470,6 @@ export default class MaintenanceService {
         )
       }
 
-      const odometer = input.odometerKm ?? card.odometerKm
       if (odometer !== null && odometer > car.currentOdometerKm) {
         await OdometerLog.create(
           {
@@ -362,6 +494,7 @@ export default class MaintenanceService {
           (await ExpenseCategory.query({ client: trx }).where('slug', slug).first()) ??
           (await ExpenseCategory.query({ client: trx }).where('slug', 'other').first())
         if (!category) throw new BookingError('paidVia', 'Add an expense category first.')
+        if (input.receiptFileId) await ExpenseReceipt.check(input.receiptFileId, trx)
         const approver = await userCan(user, 'expenses.approve')
         const expense = await Expense.create(
           {
@@ -374,6 +507,7 @@ export default class MaintenanceService {
             paidVia: input.paidVia,
             paidAt: done,
             reference: card.number,
+            receiptFileId: input.receiptFileId ?? null,
             submittedBy: user.id,
             status: approver ? 'approved' : 'submitted',
             approvedBy: approver ? user.id : null,
@@ -381,6 +515,7 @@ export default class MaintenanceService {
           },
           { client: trx }
         )
+        if (input.receiptFileId) await ExpenseReceipt.attach(input.receiptFileId, expense.id, trx)
         card.expenseId = expense.id
       }
 

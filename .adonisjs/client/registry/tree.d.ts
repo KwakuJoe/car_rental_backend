@@ -18,6 +18,7 @@ export interface ApiDefinition {
       lookup: typeof routes['public.public.lookup']
       booking: typeof routes['public.public.booking']
       uploadProof: typeof routes['public.public.upload_proof']
+      uploadDocument: typeof routes['public.public.upload_document']
       submitPayment: typeof routes['public.public.submit_payment']
     }
   }

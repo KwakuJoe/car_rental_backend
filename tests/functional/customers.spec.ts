@@ -198,10 +198,18 @@ test.group('customers', (group) => {
 
     // Verify the ID -> id_verified; add and verify a licence -> verified
     const cardId = json(card).data.id
-    const verified = await client
+    // No expiry on file (typed online): the card's date is needed, or it would count for ever
+    const undated = await client
       .post(`/api/v1/admin/customers/${id}/identities/${cardId}/verify`)
       .loginAs(owner)
+    undated.assertStatus(422)
+    assert.equal(json(undated).errors[0].field, 'expiresOn')
+    const verified = await client
+      .post(`/api/v1/admin/customers/${id}/identities/${cardId}/verify`)
+      .json({ expiresOn: '2032-05-01' })
+      .loginAs(owner)
     verified.assertStatus(200)
+    assert.equal(json(verified).data.expiresOn, '2032-05-01')
     let customer = await Customer.findOrFail(id)
     assert.equal(customer.verificationStatus, 'id_verified')
 

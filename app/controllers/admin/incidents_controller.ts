@@ -504,6 +504,7 @@ export default class IncidentsController {
         {
           paidVia: payload.paidVia,
           paidAt: payload.paidAt ? when(payload.paidAt, tz, 'paidAt') : DateTime.now(),
+          receiptFileId: payload.receiptFileId ?? null,
         },
         auth.getUserOrFail()
       )

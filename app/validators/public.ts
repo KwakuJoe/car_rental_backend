@@ -102,3 +102,11 @@ export const publicLookupValidator = vine.create({
   reference: vine.string().trim().toUpperCase().maxLength(30),
   phone: vine.string().trim().maxLength(20),
 })
+
+/** An ID photo from the booking page (multipart: these fields plus `file`). */
+export const publicDocumentValidator = vine.create({
+  kind: vine.enum(['id', 'licence'] as const),
+  side: vine.enum(['front', 'back'] as const),
+  // The consent line under the upload - must be ticked
+  consent: vine.accepted(),
+})

@@ -12,6 +12,7 @@ const values = (payload: Infer<typeof deliveryZoneValidator>) => ({
   collectionAmount: payload.collectionAmount,
   afterHoursAmount: payload.afterHoursAmount ?? 0,
   availableOnline: payload.availableOnline ?? true,
+  mapsUrl: payload.mapsUrl || null,
   sortOrder: payload.sortOrder ?? 0,
   active: payload.active ?? true,
 })

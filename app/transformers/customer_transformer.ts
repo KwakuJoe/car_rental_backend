@@ -33,6 +33,8 @@ export function identityToJson(identity: CustomerIdentity, canViewDocuments: boo
     licenceClass: identity.licenceClass,
     hasFront: !!identity.frontFileId,
     hasBack: !!identity.backFileId,
+    /** The images went under the retention rule (Settings → Customer documents); the record stays */
+    photosDeletedAt: identity.photosDeletedAt?.toISO() ?? null,
     // Only with permission - the client then asks /files/:id/url (audited)
     frontFileId: canViewDocuments ? identity.frontFileId : null,
     backFileId: canViewDocuments ? identity.backFileId : null,

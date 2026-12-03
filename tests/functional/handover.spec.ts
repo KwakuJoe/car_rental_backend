@@ -151,6 +151,7 @@ test.group('check-out', (group) => {
     for (const document of screen.documents) {
       const done = await client
         .post(`/api/v1/admin/customers/${customer.id}/identities/${document.id}/verify`)
+        .json({ expiresOn: '2031-01-01' })
         .loginAs(owner)
       done.assertStatus(200)
     }
@@ -230,7 +231,11 @@ test.group('check-out', (group) => {
         .loginAs(owner)
       paid.assertStatus(201)
     }
-    const saved = await client.put(url).json({ odometerKm: 1500, fuelLevel: 6 }).loginAs(owner)
+    // Verified on file is not enough: someone must look at the card and the person
+    const unseen = await client.put(url).json({ odometerKm: 1500, fuelLevel: 6 }).loginAs(owner)
+    assert.deepEqual(failing(json(unseen).data), ['id_seen'])
+    const saved = await client.put(url).json({ idChecked: true }).loginAs(owner)
+    assert.isTrue(json(saved).data.inspection.idChecked)
     assert.deepEqual(failing(json(saved).data), [])
     assert.isTrue(json(saved).data.ready)
 
@@ -404,6 +409,7 @@ async function checkedOut(client: any, ctx: Awaited<ReturnType<typeof setup>>) {
     .json({
       odometerKm: 1500,
       fuelLevel: 8,
+      idChecked: true,
       paymentConfirmed: true,
       paymentOverrideReason: 'Pays on return',
     })

@@ -36,6 +36,7 @@ import NotificationService from '#services/notification_service'
 import PaymentService, { normaliseRef } from '#services/payments/payment_service'
 import PricingService, { type Quote, QuoteError } from '#services/pricing/pricing_service'
 import SettingsService from '#services/settings/settings_service'
+import IdPhotoService from '#services/customers/id_photo_service'
 import { normalizeDocumentNumber, normalizePhone } from '#helpers/phone'
 import { formatMoney } from '#helpers/money'
 
@@ -75,6 +76,12 @@ const sha256 = (value: string) => createHash('sha256').update(value).digest('hex
 
 /** Statuses an online customer can still pay into */
 const PAYABLE = ['pending', 'confirmed', 'on_rent', 'returned']
+
+/** A dropped pin on Google Maps - opens in the app on a phone. */
+const pinUrl = (latitude: unknown, longitude: unknown) =>
+  latitude === null || longitude === null || latitude === undefined || longitude === undefined
+    ? null
+    : `https://www.google.com/maps/search/?api=1&query=${Number(latitude)},${Number(longitude)}`
 
 /**
  * The public website's side of bookings (Phase 7 MVP). Everything a
@@ -119,13 +126,15 @@ export default class PublicBookingService {
             .orderBy('date', 'asc'),
         ])
       : [[], []]
-    const [onlineBookings, holdHours, leadHours, minAge, fleetView] = await Promise.all([
-      SettingsService.get('booking.online_bookings_enabled'),
-      SettingsService.get('booking.online_hold_hours'),
-      SettingsService.get('booking.min_lead_hours'),
-      SettingsService.get('booking.min_driver_age'),
-      SettingsService.get('booking.website_fleet_view'),
-    ])
+    const [onlineBookings, holdHours, leadHours, minAge, fleetView, idPhotoDays] =
+      await Promise.all([
+        SettingsService.get('booking.online_bookings_enabled'),
+        SettingsService.get('booking.online_hold_hours'),
+        SettingsService.get('booking.min_lead_hours'),
+        SettingsService.get('booking.min_driver_age'),
+        SettingsService.get('booking.website_fleet_view'),
+        SettingsService.get('documents.id_photo_retention_days'),
+      ])
     return {
       business: {
         name: business.tradingName || business.name,
@@ -136,6 +145,8 @@ export default class PublicBookingService {
         city: business.city,
         region: business.region,
         digitalAddress: business.digitalAddress,
+        /** The office on Google Maps (Settings → Business) - "View on map" */
+        mapsUrl: business.mapsUrl,
         logoUrl: business.logo?.url ?? null,
         coverUrl: business.cover?.url ?? null,
         currency: business.currency,
@@ -165,6 +176,8 @@ export default class PublicBookingService {
         minDriverAge: minAge,
         /** "Our fleet": 'categories' (grouped) or 'cars' (one list) */
         fleetView,
+        /** ID photos are deleted this long after the rental (privacy page) */
+        idPhotoRetentionDays: idPhotoDays,
       },
       categories: categories.map((category) => ({
         id: category.id,
@@ -194,6 +207,7 @@ export default class PublicBookingService {
         name: zone.name,
         description: zone.description,
         collectionAmount: zone.collectionAmount,
+        mapsUrl: zone.mapsUrl,
       })),
       terms: terms ? { version: terms.version, body: terms.body } : null,
       pricing: await this.pricing(categories),
@@ -850,7 +864,7 @@ export default class PublicBookingService {
           trx
         )
       }
-      // The numbers they typed, for staff to check at handover (no photos online)
+      // The numbers they typed, for staff to check - photos can follow from the booking page
       const documents = [
         {
           type: details.idType,
@@ -952,12 +966,17 @@ export default class PublicBookingService {
       outOfTown: booking.outOfTown,
       driverNightsAway: booking.driverNightsAway,
       customerFirstName: booking.customer.fullName.split(/\s+/)[0],
+      /** ID photos: optional, instead of showing the card at the office */
+      documents: await IdPhotoService.documents(booking),
+      /** For the consent line: photos are deleted this long after the rental */
+      idPhotoRetentionDays: await SettingsService.get('documents.id_photo_retention_days'),
       car: {
         name: booking.car.publicTitle || `${booking.car.make} ${booking.car.model}`,
         coverUrl: cover?.file?.url ?? null,
         transmission: booking.car.transmission,
         seats: booking.car.seats,
       },
+      // Each stop's "View on map": the customer's pin, else the zone's link; the office's link
       delivery: booking.deliveryAddress
         ? {
             zone: booking.deliveryZone?.name ?? null,
@@ -965,11 +984,20 @@ export default class PublicBookingService {
             latitude: booking.deliveryLatitude === null ? null : Number(booking.deliveryLatitude),
             longitude:
               booking.deliveryLongitude === null ? null : Number(booking.deliveryLongitude),
+            mapsUrl:
+              pinUrl(booking.deliveryLatitude, booking.deliveryLongitude) ??
+              booking.deliveryZone?.mapsUrl ??
+              null,
           }
         : null,
       collection: booking.collectionZone
-        ? { zone: booking.collectionZone.name, address: booking.collectionAddress }
+        ? {
+            zone: booking.collectionZone.name,
+            address: booking.collectionAddress,
+            mapsUrl: booking.collectionZone.mapsUrl,
+          }
         : null,
+      office: { address: business.address, mapsUrl: business.mapsUrl },
       lines: snapshot.lines.map((line) => ({ label: line.label, amount: line.amount })),
       taxes: snapshot.taxes.map((tax) => ({ name: tax.name, amount: tax.amount })),
       total: summary.total,

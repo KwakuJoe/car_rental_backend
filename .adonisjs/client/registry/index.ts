@@ -66,6 +66,12 @@ const routes = {
     tokens: [[0,"api"],[0,"v1"],[0,"public"],[0,"bookings"],[1,"token"],[0,"proof"]],
     types: placeholder as Registry['public.public.upload_proof']['types'],
   },
+  'public.public.upload_document': {
+    methods: ["POST"],
+    pattern: '/api/v1/public/bookings/:token/documents',
+    tokens: [[0,"api"],[0,"v1"],[0,"public"],[0,"bookings"],[1,"token"],[0,"documents"]],
+    types: placeholder as Registry['public.public.upload_document']['types'],
+  },
   'public.public.submit_payment': {
     methods: ["POST"],
     pattern: '/api/v1/public/bookings/:token/payments',

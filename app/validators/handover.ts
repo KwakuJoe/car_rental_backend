@@ -30,6 +30,8 @@ export const saveInspectionValidator = vine.create({
     .object({ angle: vine.enum(PHOTO_ANGLES), fileId: vine.string().nullable() })
     .optional(),
   paymentConfirmed: vine.boolean().optional(),
+  // Looked at the real card and the person, this handover
+  idChecked: vine.boolean().optional(),
   paymentOverrideReason: vine.string().trim().maxLength(300).nullable().optional(),
 })
 

@@ -104,3 +104,15 @@ export const blacklistCheckValidator = vine.create({
   phone: vine.string().trim().optional(),
   documentNumber: vine.string().trim().optional(),
 })
+
+/**
+ * Verifying: the expiry date from the card, when it isn't on file yet
+ * (a number typed on the website has none) - without one, the check would
+ * count for ever.
+ */
+export const verifyIdentityValidator = vine.create({
+  expiresOn: vine
+    .date({ formats: ['YYYY-MM-DD'] })
+    .nullable()
+    .optional(),
+})

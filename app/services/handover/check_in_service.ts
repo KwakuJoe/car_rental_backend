@@ -10,6 +10,7 @@ import DriverAllocation from '#models/driver_allocation'
 import Fee from '#models/fee'
 import Inspection from '#models/inspection'
 import OdometerLog from '#models/odometer_log'
+import MaintenanceAlerts from '#services/maintenance/maintenance_alerts'
 import type User from '#models/user'
 import AuditService from '#services/audit_service'
 import { BookingError } from '#services/bookings/booking_service'
@@ -465,6 +466,8 @@ export default class CheckInService {
       // Paid in full and no deposit held: nothing left to settle
       await PaymentService.closeIfSettled(ctx, booking, trx)
     })
+    // The odometer just moved: a service by distance may be due before it goes out again
+    await MaintenanceAlerts.afterOdometerMoved(booking.carId)
     return inspection
   }
 }

@@ -137,6 +137,19 @@ export interface Registry {
       rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/public_controller').default['uploadProof']>>>
     }
   }
+  'public.public.upload_document': {
+    methods: ["POST"]
+    pattern: '/api/v1/public/bookings/:token/documents'
+    types: {
+      body: ExtractBody<InferInput<(typeof import('#validators/public').publicDocumentValidator)>>
+      paramsTuple: [ParamValue]
+      params: { token: ParamValue }
+      query: ExtractQuery<InferInput<(typeof import('#validators/public').publicDocumentValidator)>>
+      response: ExtractResponse<Awaited<ReturnType<import('#controllers/public_controller').default['uploadDocument']>>>
+      errorResponse: ExtractErrorResponse<Awaited<ReturnType<import('#controllers/public_controller').default['uploadDocument']>>> | { status: 422; response: { errors: SimpleError[] } }
+      rawResponse: ExtractRawResponse<Awaited<ReturnType<import('#controllers/public_controller').default['uploadDocument']>>> | { status: 422; response: { errors: SimpleError[] } }
+    }
+  }
   'public.public.submit_payment': {
     methods: ["POST"]
     pattern: '/api/v1/public/bookings/:token/payments'

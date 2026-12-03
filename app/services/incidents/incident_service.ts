@@ -7,6 +7,7 @@ import Car from '#models/car'
 import CarDamage, { type DamageResolution } from '#models/car_damage'
 import Expense, { type ExpensePaidVia } from '#models/expense'
 import ExpenseCategory from '#models/expense_category'
+import ExpenseReceipt from '#services/expenses/expense_receipt'
 import Incident, { type ClaimStatus, type IncidentType, type ThirdParty } from '#models/incident'
 import TrafficFine from '#models/traffic_fine'
 import type User from '#models/user'
@@ -241,7 +242,7 @@ export default class IncidentService {
   /** The business paid it: recorded as an expense on the car. */
   static async payFine(
     id: string,
-    input: { paidVia: ExpensePaidVia; paidAt: DateTime },
+    input: { paidVia: ExpensePaidVia; paidAt: DateTime; receiptFileId?: string | null },
     user: User
   ) {
     return db.transaction(async (trx) => {
@@ -256,6 +257,7 @@ export default class IncidentService {
         (await ExpenseCategory.query({ client: trx }).where('slug', 'fines').first()) ??
         (await ExpenseCategory.query({ client: trx }).where('slug', 'other').first())
       if (!category) throw new BookingError('paidVia', 'Add an expense category first.')
+      if (input.receiptFileId) await ExpenseReceipt.check(input.receiptFileId, trx)
       const approver = await userCan(user, 'expenses.approve')
       const expense = await Expense.create(
         {
@@ -268,6 +270,7 @@ export default class IncidentService {
           paidVia: input.paidVia,
           paidAt: input.paidAt,
           reference: fine.reference,
+          receiptFileId: input.receiptFileId ?? null,
           submittedBy: user.id,
           status: approver ? 'approved' : 'submitted',
           approvedBy: approver ? user.id : null,
@@ -275,6 +278,7 @@ export default class IncidentService {
         },
         { client: trx }
       )
+      if (input.receiptFileId) await ExpenseReceipt.attach(input.receiptFileId, expense.id, trx)
       fine.useTransaction(trx)
       fine.merge({ status: 'paid_by_business', expenseId: expense.id })
       await fine.save()

@@ -57,6 +57,7 @@ export class DeliveryZoneTransformer extends BaseTransformer<DeliveryZone> {
       collectionAmount: r.collectionAmount,
       afterHoursAmount: r.afterHoursAmount,
       availableOnline: Boolean(r.availableOnline),
+      mapsUrl: r.mapsUrl,
       sortOrder: r.sortOrder,
       active: Boolean(r.active),
       createdAt: r.createdAt,

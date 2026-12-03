@@ -9,6 +9,7 @@ import CarTransformer from '#transformers/car_transformer'
 import OdometerLogTransformer from '#transformers/odometer_log_transformer'
 import AuditService from '#services/audit_service'
 import FileService from '#services/file_service'
+import MaintenanceAlerts from '#services/maintenance/maintenance_alerts'
 import {
   carFilterValidator,
   createCarValidator,
@@ -261,6 +262,9 @@ export default class CarsController {
         trx
       )
     })
+
+    // Up: a service by distance may now be due
+    if (newKm > previousKm) await MaintenanceAlerts.afterOdometerMoved(car.id)
 
     await car.load('category')
     await car.load('branch')

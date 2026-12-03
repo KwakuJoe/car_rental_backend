@@ -11,7 +11,11 @@ import CustomerStatusService from '#services/customers/customer_status_service'
 import { identityToJson, maskNumber } from '#transformers/customer_transformer'
 import { normalizeDocumentNumber } from '#helpers/phone'
 import { userCan } from '#helpers/permissions'
-import { identityValidator, rejectIdentityValidator } from '#validators/customer'
+import {
+  identityValidator,
+  rejectIdentityValidator,
+  verifyIdentityValidator,
+} from '#validators/customer'
 
 type IdentityPayload = Infer<typeof identityValidator>
 
@@ -143,6 +147,7 @@ export default class CustomerIdentitiesController {
       await db.transaction(async (trx) => {
         identity.useTransaction(trx)
         identity.merge(data)
+        if (data.frontFileId || data.backFileId) identity.photosDeletedAt = null
         // Any change to a verified document needs checking again
         if (identity.$isDirty && identity.status === 'verified') {
           identity.status = 'pending'
@@ -182,13 +187,21 @@ export default class CustomerIdentitiesController {
   }
 
   async verify(ctx: HttpContext) {
-    const { auth, params, response } = ctx
+    const { auth, params, request, response } = ctx
     const customer = await Customer.findOrFail(params.customerId)
     const identity = await CustomerIdentity.query()
       .where('id', params.id)
       .where('customer_id', customer.id)
       .firstOrFail()
-    if (identity.expiresOn && identity.expiresOn < DateTime.now().startOf('day')) {
+    const { expiresOn } = await request.validateUsing(verifyIdentityValidator)
+    if (expiresOn) identity.expiresOn = expiresOn
+    if (!identity.expiresOn) {
+      return fail(
+        response,
+        new FieldError('expiresOn', 'Enter the expiry date shown on the card, then verify.')
+      )
+    }
+    if (identity.expiresOn < DateTime.now().startOf('day')) {
       return fail(
         response,
         new FieldError('expiresOn', 'This document has expired - it cannot be verified.')
@@ -210,7 +223,11 @@ export default class CustomerIdentitiesController {
         {
           action: 'customer.document_verified',
           subject: { type: 'customer', id: customer.id, label: customer.fullName },
-          metadata: { documentId: identity.id, type: identity.type },
+          metadata: {
+            documentId: identity.id,
+            type: identity.type,
+            expiresOn: identity.expiresOn?.toISODate() ?? null,
+          },
         },
         trx
       )

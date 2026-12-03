@@ -14,6 +14,7 @@ export type ScannedRoutes = {
     'public.public.lookup': { paramsTuple?: []; params?: {} }
     'public.public.booking': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
     'public.public.upload_proof': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
+    'public.public.upload_document': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
     'public.public.submit_payment': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
     'account.profile.show': { paramsTuple?: []; params?: {} }
     'account.access_tokens.destroy': { paramsTuple?: []; params?: {} }
@@ -420,6 +421,7 @@ export type ScannedRoutes = {
     'public.public.book': { paramsTuple?: []; params?: {} }
     'public.public.lookup': { paramsTuple?: []; params?: {} }
     'public.public.upload_proof': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
+    'public.public.upload_document': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
     'public.public.submit_payment': { paramsTuple: [ParamValue]; params: {'token': ParamValue} }
     'account.access_tokens.destroy': { paramsTuple?: []; params?: {} }
     'account.change_password.store': { paramsTuple?: []; params?: {} }

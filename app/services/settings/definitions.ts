@@ -25,6 +25,7 @@ export const settingGroups = {
   payments: 'Payments & deposits',
   pricing: 'Pricing',
   reminders: 'Customer reminders',
+  documents: 'Customer documents',
 } as const
 
 export type SettingGroup = keyof typeof settingGroups
@@ -435,6 +436,19 @@ export const settingDefinitions = {
     label: 'Quiet at night',
     description: 'No reminders between 9pm and 7am - they wait for the morning.',
     default: true,
+  },
+
+  // ── Customer documents (Act 843: keep ID images no longer than needed) ──
+  'documents.id_photo_retention_days': {
+    group: 'documents',
+    type: 'integer',
+    label: 'Keep ID photos for',
+    description:
+      "Photos of Ghana Cards, passports and licences are deleted this long after the customer's last rental ends. The document record (type, number, expiry, who verified it) is kept, so a verified customer stays verified.",
+    default: 30,
+    min: 1,
+    max: 365,
+    unit: 'days after the rental',
   },
 } as const satisfies Record<string, SettingDefinition>
 

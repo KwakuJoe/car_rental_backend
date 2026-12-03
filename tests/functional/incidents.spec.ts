@@ -9,6 +9,7 @@ import Customer from '#models/customer'
 import AlertRecipient from '#models/alert_recipient'
 import Expense from '#models/expense'
 import ExpenseCategory from '#models/expense_category'
+import File from '#models/file'
 import OutboundMessage from '#models/outbound_message'
 import Booking from '#models/booking'
 import CarDamage from '#models/car_damage'
@@ -162,6 +163,19 @@ async function pastRental(client: any, ctx: Awaited<ReturnType<typeof setup>>) {
   return booking
 }
 
+const receiptUpload = (purpose: 'expense_receipt' | 'signature' = 'expense_receipt') =>
+  File.create({
+    disk: 'cloudinary',
+    path: `wynk/${purpose}/${Math.random()}`,
+    url: `https://res.cloudinary.com/test/${purpose}.jpg`,
+    originalName: 'receipt.jpg',
+    mime: 'image/jpeg',
+    size: 1000,
+    purpose,
+    isPrivate: true,
+    metadata: {},
+  })
+
 test.group('damage, accidents & traffic fines', (group) => {
   group.each.setup(() => testUtils.db().withGlobalTransaction())
 
@@ -221,14 +235,19 @@ test.group('damage, accidents & traffic fines', (group) => {
       .post(`/api/v1/admin/traffic-fines/${loose.id}/charge`)
       .loginAs(ctx.viewer)
     noBooking.assertStatus(422)
+    const receipt = await receiptUpload()
     const paid = await client
       .post(`/api/v1/admin/traffic-fines/${loose.id}/pay`)
-      .json({ paidVia: 'momo' })
+      .json({ paidVia: 'momo', receiptFileId: receipt.id })
       .loginAs(ctx.owner)
     paid.assertStatus(200)
     const expense = await Expense.findOrFail(json(paid).data.expenseId)
     assert.equal(expense.amount, 10_000)
     assert.equal(expense.carId, ctx.car.id)
+    // The payment receipt is kept on the expense
+    assert.equal(expense.receiptFileId, receipt.id)
+    await receipt.refresh()
+    assert.equal(receipt.attachableId, expense.id)
 
     const list = json(await client.get('/api/v1/admin/traffic-fines').loginAs(ctx.viewer))
     assert.lengthOf(list.data, 2)

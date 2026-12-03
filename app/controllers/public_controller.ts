@@ -5,6 +5,7 @@ import Booking from '#models/booking'
 import Business from '#models/business'
 import { BookingError } from '#services/bookings/booking_service'
 import FileService from '#services/file_service'
+import IdPhotoService from '#services/customers/id_photo_service'
 import BookingMessages from '#services/messages/booking_messages'
 import PublicBookingService from '#services/public/public_booking_service'
 import { normalizePhone } from '#helpers/phone'
@@ -13,6 +14,7 @@ import {
   publicAvailabilityValidator,
   publicCarValidator,
   publicCarsValidator,
+  publicDocumentValidator,
   publicLookupValidator,
   publicPaymentValidator,
   publicQuoteValidator,
@@ -164,6 +166,45 @@ export default class PublicController {
       logger.error({ err: (error as Error).message }, 'Payment screenshot upload failed')
       return response.serviceUnavailable({
         message: 'We couldn’t upload the screenshot. You can still send your transaction ID.',
+      })
+    }
+  }
+
+  /**
+   * A photo of their ID or driving licence (optional - they can show the
+   * card at the office instead). Private, reviewed by staff, deleted after
+   * the retention period (IdPhotoService).
+   */
+  async uploadDocument(ctx: HttpContext) {
+    const { params, request, response } = ctx
+    const booking = await PublicBookingService.findByToken(params.token)
+    if (!booking) return response.notFound({ message: 'We couldn’t find that booking.' })
+    const payload = await request.validateUsing(publicDocumentValidator)
+    const upload = request.file('file', {
+      size: FileService.MAX_IMAGE_SIZE,
+      extnames: ['png', 'jpg', 'jpeg', 'webp', 'heic'],
+    })
+    if (!upload) return response.badRequest({ message: 'Choose a photo to upload.' })
+    if (!upload.isValid) {
+      return response.unprocessableEntity({
+        message: 'Use a JPG, PNG, WebP or HEIC photo up to 8 MB.',
+        errors: upload.errors,
+      })
+    }
+    try {
+      const result = await attempt(response, () =>
+        IdPhotoService.upload(ctx, booking, {
+          kind: payload.kind,
+          side: payload.side,
+          file: upload,
+        })
+      )
+      if (!result.ok) return result.reply
+      return response.created({ message: 'Photo received', data: result.value })
+    } catch (error) {
+      logger.error({ err: (error as Error).message }, 'ID photo upload failed')
+      return response.serviceUnavailable({
+        message: 'We couldn’t upload the photo. Try again, or bring the card when you pick up.',
       })
     }
   }

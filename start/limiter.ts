@@ -66,3 +66,11 @@ export const publicLookupThrottle = limiter.define('public_lookup', (ctx) =>
     .blockFor('30 minutes')
     .usingKey(`public_lookup_${clientIp(ctx)}`)
 )
+
+/** ID photos from the booking page: up to four sides, with room for retakes */
+export const publicDocumentThrottle = limiter.define('public_document', (ctx) =>
+  limiter
+    .allowRequests(20)
+    .every('10 minutes')
+    .usingKey(`public_document_${clientIp(ctx)}`)
+)

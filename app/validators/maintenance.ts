@@ -11,13 +11,23 @@ export const listSchedulesValidator = vine.create({
   search: vine.string().trim().maxLength(100).optional(),
 })
 
+const km = () => vine.number().withoutDecimals().min(0).max(5_000_000)
+
+/** By time, by distance, or both (whichever comes first): at least one interval */
 const scheduleFields = {
   task: vine.string().trim().minLength(2).maxLength(120),
-  intervalMonths: vine.number().withoutDecimals().min(1).max(60),
+  // By time: every N months, reminded N days ahead
+  intervalMonths: vine.number().withoutDecimals().min(1).max(60).nullable().optional(),
   remindDaysBefore: vine.number().withoutDecimals().min(0).max(90).optional(),
   // When it was last done (the next due date follows), or the first due date
   lastDoneOn: date().nullable().optional(),
   nextDueOn: date().nullable().optional(),
+  // By distance: every N km, reminded once N% of it is used
+  intervalKm: vine.number().withoutDecimals().min(100).max(500_000).nullable().optional(),
+  remindAtPercent: vine.number().withoutDecimals().min(1).max(100).optional(),
+  // The reading when it was last done (the next due reading follows), or the first due reading
+  lastDoneKm: km().nullable().optional(),
+  nextDueKm: km().nullable().optional(),
   notes: optionalText(500),
 }
 
@@ -83,6 +93,8 @@ export const completeJobCardValidator = vine.create({
   paidVia: vine.enum(EXPENSE_PAID_VIA).nullable().optional(),
   // Record the cost as a car expense (default yes)
   recordExpense: vine.boolean().optional(),
+  // A photo or PDF of the bill (POST /files, purpose expense_receipt) - kept on the expense
+  receiptFileId: vine.string().maxLength(26).nullable().optional(),
 })
 
 export const cancelJobCardValidator = vine.create({

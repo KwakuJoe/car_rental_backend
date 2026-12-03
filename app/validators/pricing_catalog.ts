@@ -41,6 +41,13 @@ export const protectionPlanValidator = vine.create({
   ...common(),
 })
 
+/**
+ * A Google Maps link (shared from the app or google.com/maps) - it opens on
+ * the public website, so only Google Maps addresses are accepted.
+ */
+export const GOOGLE_MAPS_URL =
+  /^https:\/\/((www\.)?google\.[a-z.]{2,8}\/maps|maps\.google\.[a-z.]{2,8}|maps\.app\.goo\.gl|goo\.gl\/maps)([/?#]|$)/i
+
 export const deliveryZoneValidator = vine.create({
   name: vine.string().trim().minLength(2).maxLength(100),
   description: vine.string().trim().maxLength(1000).nullable().optional(),
@@ -48,6 +55,7 @@ export const deliveryZoneValidator = vine.create({
   collectionAmount: money(),
   afterHoursAmount: money().optional(),
   availableOnline: vine.boolean().optional(),
+  mapsUrl: vine.string().trim().maxLength(500).regex(GOOGLE_MAPS_URL).nullable().optional(),
   ...common(),
 })
 

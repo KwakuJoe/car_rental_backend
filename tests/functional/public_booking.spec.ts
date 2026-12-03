@@ -11,8 +11,10 @@ import Business from '#models/business'
 import Car from '#models/car'
 import Category from '#models/category'
 import Customer from '#models/customer'
+import DeliveryZone from '#models/delivery_zone'
 import CustomerIdentity from '#models/customer_identity'
 import Extra from '#models/extra'
+import File from '#models/file'
 import Notification from '#models/notification'
 import OpeningHour from '#models/opening_hour'
 import OutboundMessage from '#models/outbound_message'
@@ -24,6 +26,7 @@ import Role from '#models/role'
 import User from '#models/user'
 import BookingService from '#services/bookings/booking_service'
 import CancellationService from '#services/bookings/cancellation_service'
+import IdPhotoService from '#services/customers/id_photo_service'
 import { FileService } from '#services/file_service'
 import Reminders from '#services/messages/reminders'
 import SettingsService from '#services/settings/settings_service'
@@ -179,8 +182,17 @@ test.group('public website', (group) => {
     assert,
   }) => {
     const { listed } = await setup()
+    await DeliveryZone.create({
+      name: 'Airport',
+      deliveryAmount: 0,
+      collectionAmount: 10_000,
+      mapsUrl: 'https://maps.app.goo.gl/Kotoka1',
+    })
     const site = json(await client.get('/api/v1/public/site')).data
     assert.equal(site.business.name, 'Wynk')
+    // "View on map" for each collection place
+    assert.equal(site.deliveryZones[0].mapsUrl, 'https://maps.app.goo.gl/Kotoka1')
+    assert.property(site.business, 'mapsUrl')
     assert.isTrue(site.rules.onlineBookings)
     assert.equal(site.rules.fleetView, 'categories')
     assert.notProperty(site.business, 'tin')
@@ -248,6 +260,12 @@ test.group('public website', (group) => {
     assert.equal(page.securityDeposit, 0)
     assert.equal(page.delivery.address, '12 Oxford Street, Osu, Accra')
     assert.equal(page.delivery.longitude, -0.1818)
+    // "View on map": their pin; the office has no link saved yet
+    assert.equal(
+      page.delivery.mapsUrl,
+      'https://www.google.com/maps/search/?api=1&query=5.5571,-0.1818'
+    )
+    assert.deepInclude(page.office, { mapsUrl: null })
     assert.equal(page.customerFirstName, 'Esi')
     assert.notProperty(page, 'customer')
 
@@ -877,5 +895,192 @@ test.group('public website', (group) => {
       .json(booking(listed.id, '0245556600'))
     paused.assertStatus(422)
     assert.include(json(paused).message, 'paused')
+  })
+})
+
+test.group('ID photos from the booking page', (group) => {
+  group.each.setup(() => testUtils.db().withGlobalTransaction())
+
+  const photo = path.join(os.tmpdir(), 'wynk-id-photo-test.png')
+  let uploads = 0
+  group.setup(() => {
+    fs.writeFileSync(
+      photo,
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/AAAMBAQAY3Y2wAAAAAElFTkSuQmCC',
+        'base64'
+      )
+    )
+    FileService.setMockUploader(async (_file, options) => {
+      uploads++
+      return {
+        url: `https://res.cloudinary.com/test/authenticated/${options.purpose}/${uploads}.png`,
+        publicId: `wynk/${options.purpose}/${uploads}`,
+        bytes: 1000,
+        resourceType: 'image',
+        format: 'png',
+      }
+    })
+    return () => {
+      FileService.setMockUploader(null)
+      fs.unlinkSync(photo)
+    }
+  })
+
+  const send = (client: any, token: string, fields: Record<string, string>) => {
+    let request = client.post(`/api/v1/public/bookings/${token}/documents`)
+    for (const [key, value] of Object.entries(fields)) request = request.field(key, value)
+    return request.file('file', photo, { filename: 'card.png', contentType: 'image/png' })
+  }
+  const documentsOf = async (client: any, token: string) =>
+    json(await client.get(`/api/v1/public/bookings/${token}`)).data.documents as any[]
+
+  test('upload, review, and a returning customer has nothing to send', async ({
+    client,
+    assert,
+  }) => {
+    const { listed, owner } = await setup()
+    const made = await client.post('/api/v1/public/bookings').json(booking(listed.id))
+    made.assertStatus(201)
+    const token = json(made).data.token
+
+    // Self-drive: the ID and the licence, both waiting for photos
+    let documents = await documentsOf(client, token)
+    assert.deepEqual(
+      documents.map((document) => [document.kind, document.label, document.state, document.sides]),
+      [
+        ['id', 'Ghana Card', 'needed', ['front', 'back']],
+        ['licence', 'Driving licence', 'needed', ['front', 'back']],
+      ]
+    )
+
+    // The consent line must be ticked
+    const noConsent = await send(client, token, { kind: 'id', side: 'front' })
+    noConsent.assertStatus(422)
+
+    for (const side of ['front', 'back']) {
+      const sent = await send(client, token, { kind: 'id', side, consent: 'true' })
+      sent.assertStatus(201)
+    }
+    documents = await documentsOf(client, token)
+    assert.equal(documents[0].state, 'received')
+    assert.deepEqual(documents[0].uploaded, ['front', 'back'])
+
+    // Retaking a side replaces their own earlier photo - no copies left behind
+    await send(client, token, { kind: 'id', side: 'front', consent: 'true' })
+    const card = await CustomerIdentity.query().where('type', 'ghana_card').firstOrFail()
+    const files = await File.query().where('attachable_id', card.id)
+    assert.lengthOf(files, 2)
+    assert.isTrue(files.every((file) => file.isPrivate))
+    assert.equal(files.find((file) => file.id === card.frontFileId)?.metadata?.via, 'website')
+
+    // The team is told once both sides are in
+    const told = await Notification.query().where('dedupe_key', `id_photos:${card.id}`)
+    assert.isAbove(told.length, 0)
+
+    // Staff verify with the expiry from the photo
+    const verified = await client
+      .post(`/api/v1/admin/customers/${card.customerId}/identities/${card.id}/verify`)
+      .json({ expiresOn: '2033-01-01' })
+      .loginAs(owner)
+    verified.assertStatus(200)
+    documents = await documentsOf(client, token)
+    assert.equal(documents[0].state, 'verified')
+    assert.isFalse(documents[0].canUpload)
+
+    // A verified document is never touched from a link (anyone with the phone number can book)
+    const again = await send(client, token, { kind: 'id', side: 'front', consent: 'true' })
+    again.assertStatus(422)
+    await card.refresh()
+    assert.equal(card.status, 'verified')
+
+    // The next booking (the first is paid by now): the ID is already verified - only the licence is asked for
+    await Booking.query()
+      .where('reference', json(made).data.reference)
+      .update({ status: 'confirmed' })
+    const next = await client.post('/api/v1/public/bookings').json({
+      ...booking(listed.id),
+      pickupAt: '2030-05-04T09:00',
+      returnAt: '2030-05-06T09:00',
+    })
+    next.assertStatus(201)
+    documents = await documentsOf(client, json(next).data.token)
+    assert.deepEqual(
+      documents.map((document) => [document.kind, document.state]),
+      [
+        ['id', 'verified'],
+        ['licence', 'needed'],
+      ]
+    )
+  })
+
+  test('photos staff or another booking put there are not replaced from a link', async ({
+    client,
+    assert,
+  }) => {
+    const { listed } = await setup()
+    const made = await client.post('/api/v1/public/bookings').json(booking(listed.id))
+    const token = json(made).data.token
+    const card = await CustomerIdentity.query().where('type', 'ghana_card').firstOrFail()
+    const staffPhoto = await File.create({
+      disk: 'cloudinary',
+      path: 'wynk/id_front/staff',
+      url: 'https://res.cloudinary.com/test/id_front/staff.png',
+      originalName: 'front.png',
+      mime: 'image/png',
+      size: 1000,
+      purpose: 'id_front',
+      isPrivate: true,
+      attachableType: 'customer_identity',
+      attachableId: card.id,
+      metadata: {},
+    })
+    card.frontFileId = staffPhoto.id
+    await card.save()
+
+    const documents = await documentsOf(client, token)
+    assert.isFalse(documents[0].canUpload)
+    const refused = await send(client, token, { kind: 'id', side: 'back', consent: 'true' })
+    refused.assertStatus(422)
+    await card.refresh()
+    assert.equal(card.frontFileId, staffPhoto.id)
+    assert.isNull(card.backFileId)
+  })
+
+  test('photos go 30 days after the last rental; the verified record stays', async ({
+    client,
+    assert,
+  }) => {
+    const { listed, owner } = await setup()
+    const made = await client.post('/api/v1/public/bookings').json(booking(listed.id))
+    const token = json(made).data.token
+    await send(client, token, { kind: 'id', side: 'front', consent: 'true' })
+    await send(client, token, { kind: 'id', side: 'back', consent: 'true' })
+    const card = await CustomerIdentity.query().where('type', 'ghana_card').firstOrFail()
+    await client
+      .post(`/api/v1/admin/customers/${card.customerId}/identities/${card.id}/verify`)
+      .json({ expiresOn: '2033-01-01' })
+      .loginAs(owner)
+    const rental = await Booking.findByOrFail('reference', json(made).data.reference)
+    const now = DateTime.now()
+
+    // Still booked: kept, however old
+    assert.equal(await IdPhotoService.purgeExpired(now.plus({ days: 400 })), 0)
+
+    // Back today: kept for the retention period (30 days)
+    rental.merge({ status: 'returned', actualReturnAt: now })
+    await rental.save()
+    assert.equal(await IdPhotoService.purgeExpired(now.plus({ days: 29 })), 0)
+
+    // 31 days after the return: the photos go, the verification stays
+    assert.equal(await IdPhotoService.purgeExpired(now.plus({ days: 31 })), 1)
+    await card.refresh()
+    assert.isNull(card.frontFileId)
+    assert.isNull(card.backFileId)
+    assert.isNotNull(card.photosDeletedAt)
+    assert.equal(card.status, 'verified')
+    assert.lengthOf(await File.query().where('attachable_id', card.id), 0)
+    const customer = await Customer.findOrFail(card.customerId)
+    assert.equal(customer.verificationStatus, 'id_verified')
   })
 })
