@@ -7,6 +7,7 @@ import type Booking from '#models/booking'
 import CustomerIdentity, { ID_TYPES, LICENCE_TYPES } from '#models/customer_identity'
 import File from '#models/file'
 import AuditService from '#services/audit_service'
+import { currentBusiness } from '#services/memo'
 import { BookingError } from '#services/bookings/booking_service'
 import FileService from '#services/file_service'
 import NotificationService from '#services/notification_service'
@@ -33,7 +34,7 @@ const UPLOADABLE = ['pending', 'confirmed']
 
 /**
  * What the customer's booking page shows for one document:
- *  - verified: already checked and still valid - nothing to upload
+ *  - verified: already checked, with an expiry that lasts the rental - nothing to upload
  *  - needed: the number they typed is waiting; photos can be sent here
  *  - received: photos are in and waiting for the team
  *  - rejected: the team couldn't accept them - bring the card instead
@@ -69,7 +70,29 @@ export default class IdPhotoService {
       .where('customer_id', booking.customerId)
       .orderBy('created_at', 'desc')
     const files = await this.filesOf(identities)
-    return this.kindsFor(booking).map((kind) => this.stateOf(kind, booking, identities, files))
+    const until = await this.neededUntil(booking)
+    return this.kindsFor(booking).map((kind) =>
+      this.stateOf(kind, booking, identities, files, until)
+    )
+  }
+
+  /**
+   * Verified is only good enough for this booking if the expiry date is on
+   * file and lasts to the return date. No expiry (verified before the date
+   * was required) means it's checked again - "verified" can't last forever.
+   */
+  static validThrough(identity: CustomerIdentity, until: string) {
+    return (
+      identity.status === 'verified' &&
+      !!identity.expiresOn &&
+      identity.expiresOn.toISODate()! >= until
+    )
+  }
+
+  /** The return date, in the business's time zone ("yyyy-MM-dd") */
+  private static async neededUntil(booking: Booking) {
+    const business = await currentBusiness()
+    return booking.returnAt.setZone(business?.timezone || 'Africa/Accra').toISODate()!
   }
 
   static async upload(
@@ -84,7 +107,13 @@ export default class IdPhotoService {
       .where('customer_id', booking.customerId)
       .orderBy('created_at', 'desc')
     const files = await this.filesOf(identities)
-    const state = this.stateOf(input.kind, booking, identities, files)
+    const state = this.stateOf(
+      input.kind,
+      booking,
+      identities,
+      files,
+      await this.neededUntil(booking)
+    )
     const identity = this.target(input.kind, identities)
     if (!state.canUpload || !identity) {
       throw new BookingError(
@@ -251,16 +280,12 @@ export default class IdPhotoService {
     kind: DocumentKind,
     booking: Booking,
     identities: CustomerIdentity[],
-    files: Map<string, File>
+    files: Map<string, File>,
+    until: string
   ): DocumentState {
-    const today = DateTime.now().toISODate()!
     const ofKind = identities.filter((identity) => typesFor(kind).includes(identity.type))
     const base = { kind, label: kind === 'id' ? 'Ghana Card or passport' : 'Driving licence' }
-    const valid = ofKind.find(
-      (identity) =>
-        identity.status === 'verified' &&
-        (!identity.expiresOn || identity.expiresOn.toISODate()! >= today)
-    )
+    const valid = ofKind.find((identity) => this.validThrough(identity, until))
     if (valid) {
       return {
         ...base,

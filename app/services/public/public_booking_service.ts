@@ -762,7 +762,12 @@ export default class PublicBookingService {
       )
     }
 
-    const customer = await this.customerFor(ctx, phone, { ...input.customer, idType, idNumber })
+    const customer = await this.customerFor(ctx, phone, {
+      ...input.customer,
+      idType,
+      idNumber,
+      returnOn: input.returnAt.slice(0, 10),
+    })
     const token = randomBytes(24).toString('base64url')
     const { booking } = await BookingService.create(
       ctx,
@@ -830,6 +835,8 @@ export default class PublicBookingService {
     details: PublicBookingInput['customer'] & {
       idType: 'ghana_card' | 'passport'
       idNumber: string
+      /** The return date ("yyyy-MM-dd"): documents must last until then */
+      returnOn: string
     }
   ) {
     return db.transaction(async (trx) => {
@@ -884,22 +891,30 @@ export default class PublicBookingService {
           : []),
       ]
       for (const document of documents) {
-        // A phone number proves nothing: one current document of a kind is enough, or this
-        // one could be added to a real customer's record by anyone who knows their number
+        // A phone number proves nothing, so nothing on file is changed - at most a new number
+        // waits for staff. None is added when the kind is covered already: one is waiting, this
+        // number was refused, or a verified one lasts to the return date. A verified one that
+        // expires sooner (or has no expiry on file) is checked again: the typed number waits,
+        // and photos can be sent for it (a renewed Ghana Card keeps its number).
         const kind = (ID_TYPES as readonly string[]).includes(document.type)
           ? ID_TYPES
           : LICENCE_TYPES
-        const today = DateTime.now().toISODate()!
         const onFile = await CustomerIdentity.query({ client: trx })
           .where('customer_id', customer.id)
           .where((q) =>
             q
-              .where((same) => same.where('type', document.type).where('number', document.number))
-              .orWhere((current) =>
-                current
+              .where((same) =>
+                same
+                  .where('type', document.type)
+                  .where('number', document.number)
+                  .where('status', 'rejected')
+              )
+              .orWhere((waiting) => waiting.whereIn('type', [...kind]).where('status', 'pending'))
+              .orWhere((lasting) =>
+                lasting
                   .whereIn('type', [...kind])
-                  .whereNot('status', 'rejected')
-                  .where((q2) => q2.whereNull('expires_on').orWhere('expires_on', '>=', today))
+                  .where('status', 'verified')
+                  .where('expires_on', '>=', details.returnOn)
               )
           )
           .first()

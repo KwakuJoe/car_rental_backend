@@ -668,7 +668,13 @@ test.group('public website', (group) => {
       verificationStatus: 'unverified',
     })
     await CustomerIdentity.createMany([
-      { customerId: known.id, type: 'ghana_card', number: 'GHA-111111111-1', status: 'verified' },
+      {
+        customerId: known.id,
+        type: 'ghana_card',
+        number: 'GHA-111111111-1',
+        status: 'verified',
+        expiresOn: DateTime.now().plus({ years: 8 }),
+      },
       {
         customerId: known.id,
         type: 'drivers_licence',
@@ -1012,6 +1018,77 @@ test.group('ID photos from the booking page', (group) => {
         ['licence', 'needed'],
       ]
     )
+  })
+
+  test('verified only counts if the expiry is on file and lasts to the return date', async ({
+    client,
+    assert,
+  }) => {
+    const { listed, owner } = await setup()
+    const first = json(await client.post('/api/v1/public/bookings').json(booking(listed.id))).data
+    const card = await CustomerIdentity.query().where('type', 'ghana_card').firstOrFail()
+    const licence = await CustomerIdentity.query().where('type', 'drivers_licence').firstOrFail()
+    // The card runs out on 2030-04-30; the licence was verified before the expiry was asked for
+    for (const [identity, expiresOn] of [
+      [card, '2030-04-30'],
+      [licence, '2032-01-31'],
+    ] as const) {
+      const verified = await client
+        .post(`/api/v1/admin/customers/${identity.customerId}/identities/${identity.id}/verify`)
+        .json({ expiresOn })
+        .loginAs(owner)
+      verified.assertStatus(200)
+    }
+    await CustomerIdentity.query().where('id', licence.id).update({ expires_on: null })
+    await Booking.query().where('reference', first.reference).update({ status: 'confirmed' })
+
+    // A trip in May: the card ends first and the licence has no date - both are checked again
+    const may = await client.post('/api/v1/public/bookings').json({
+      ...booking(listed.id),
+      pickupAt: '2030-05-04T09:00',
+      returnAt: '2030-05-06T09:00',
+    })
+    may.assertStatus(201)
+    const documents = await documentsOf(client, json(may).data.token)
+    assert.deepEqual(
+      documents.map((document) => [document.kind, document.state, document.canUpload]),
+      [
+        ['id', 'needed', true],
+        ['licence', 'needed', true],
+      ]
+    )
+    // The typed numbers wait as new records; the staff-verified ones are left as they were
+    const cards = await CustomerIdentity.query().where('type', 'ghana_card').orderBy('created_at')
+    assert.deepEqual(
+      cards.map((each) => [each.number, each.status]),
+      [
+        [card.number, 'verified'],
+        [card.number, 'pending'],
+      ]
+    )
+    const sent = await send(client, json(may).data.token, {
+      kind: 'id',
+      side: 'front',
+      consent: 'true',
+    })
+    sent.assertStatus(201)
+    await card.refresh()
+    assert.isNull(card.frontFileId)
+
+    // A trip that ends before the card does: nothing to send for the ID
+    await Booking.query()
+      .where('reference', json(may).data.reference)
+      .update({ status: 'cancelled' })
+    await CustomerIdentity.query().where('status', 'pending').delete()
+    const april = await client.post('/api/v1/public/bookings').json({
+      ...booking(listed.id),
+      pickupAt: '2030-04-10T09:00',
+      returnAt: '2030-04-12T09:00',
+    })
+    april.assertStatus(201)
+    const aprilDocuments = await documentsOf(client, json(april).data.token)
+    assert.equal(aprilDocuments[0].state, 'verified')
+    assert.equal(aprilDocuments[1].state, 'needed')
   })
 
   test('photos staff or another booking put there are not replaced from a link', async ({
